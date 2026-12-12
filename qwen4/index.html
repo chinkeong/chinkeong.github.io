@@ -1,0 +1,1477 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Qwen4-35B-A3B on an RTX 3090: seppia vs llama.cpp, drafters, 262K vs 1M context, measured</title>
+<meta name="description" content="Qwen4-35B-A3B served locally on one 24 GB RTX 3090 under Windows 11 for a coding agent: seppia against llama.cpp, MTP against DFlash2, fp8 against seal2 KV, speed as the context fills to a million tokens, and conversation parking. Measured 2026-12-12.">
+<meta property="og:type" content="article">
+<meta property="og:title" content="Qwen4-35B-A3B on a 24 GB RTX 3090, measured">
+<meta property="og:description" content="seppia decoded three times as fast as llama.cpp, speed stayed flat to 247K tokens, and a million tokens fit on the card. What each setting costs, and the launcher to copy.">
+<meta property="og:url" content="https://chinkeong.github.io/qwen4/">
+<meta name="twitter:card" content="summary">
+<meta name="twitter:title" content="Qwen4-35B-A3B on a 24 GB RTX 3090, measured">
+<meta name="twitter:description" content="seppia vs llama.cpp, drafters, KV formats and context up to 1M tokens on one RTX 3090.">
+<style>
+  /* Copied from /qwen-27b/index.html (its two layers), unchanged. */
+  :root {
+    --ground: #ffffff;
+    --surface: #f5f5f7;
+    --surface2: #e8e8ed;
+    --ink: #1d1d1f;
+    --muted: #6e6e73;
+    --line: #d2d2d7;
+    --accent: #0071e3;
+    --accent-ink: #0066cc;
+    --bad: #d70015;
+    --c-weights: #0066cc;
+    --c-kv: #64b5ff;
+    --c-ovh: #6e6e73;
+    --mono: "DejaVu Sans Mono", Menlo, Monaco, Consolas, "Cascadia Mono", "Roboto Mono", "Noto Sans Mono", ui-monospace, monospace;
+    --body: -apple-system, "SF Pro Text", system-ui, "Segoe UI", sans-serif;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --ground: #000000;
+      --surface: #1d1d1f;
+      --surface2: #2c2c2e;
+      --ink: #f5f5f7;
+      --muted: #86868b;
+      --line: #3a3a3c;
+      --accent: #2997ff;
+      --accent-ink: #6cb4ff;
+      --bad: #ff6961;
+      --c-weights: #2997ff;
+      --c-kv: #0a5cad;
+      --c-ovh: #86868b;
+    }
+  }
+  :root[data-theme="dark"] {
+    --ground: #000000;
+    --surface: #1d1d1f;
+    --surface2: #2c2c2e;
+    --ink: #f5f5f7;
+    --muted: #86868b;
+    --line: #3a3a3c;
+    --accent: #2997ff;
+    --accent-ink: #6cb4ff;
+    --bad: #ff6961;
+    --c-weights: #2997ff;
+    --c-kv: #0a5cad;
+    --c-ovh: #86868b;
+  }
+  body { background: var(--ground); color: var(--ink); font-family: var(--body); font-size: 16px; line-height: 1.65; margin: 0; }
+  .layout { display: grid; grid-template-columns: 210px minmax(0,1fr); gap: clamp(36px, 4vw, 72px); max-width: 1240px; margin: 0 auto; padding: clamp(28px, 4vh, 56px) clamp(20px, 3vw, 40px) 96px; }
+  @media (min-width: 1600px) { body { font-size: 17px; } .layout { max-width: 1360px; } }
+  nav.toc { position: sticky; top: 36px; align-self: start; font-family: var(--mono); font-size: 12px; line-height: 1.5; padding-top: 120px; max-height: calc(100vh - 60px); overflow-y: auto; }
+  nav.toc .toctoggle { position: absolute; opacity: 0; width: 1px; height: 1px; }
+  nav.toc .toclabel { display: none; }
+  nav.toc .toctoggle:focus-visible ~ .toclabel { outline: 2px solid var(--accent); outline-offset: 2px; }
+  nav.toc .toctitle { letter-spacing: 0.14em; text-transform: uppercase; color: var(--accent-ink); margin-bottom: 10px; font-size: 11px; }
+  nav.toc a { display: block; padding: 5px 0 5px 12px; color: var(--muted); text-decoration: none; border-left: 2px solid var(--line); }
+  nav.toc a:hover, nav.toc a:focus-visible { color: var(--accent-ink); border-left-color: var(--accent); }
+  .content { min-width: 0; }
+  @media (max-width: 940px) {
+    .layout { grid-template-columns: 1fr; gap: 0; padding: 28px 18px 64px; }
+    /* The contents list is 51 entries. On a phone it is a disclosure that
+       starts closed, not something removed: an index that buries the article
+       is worse than no index, and no index at all was worse than both. */
+    nav.toc {
+      display: block; position: static; z-index: auto;
+      padding: 0; margin: 0 0 18px; max-height: none; overflow: visible;
+      background: var(--ground); border-bottom: 1px solid var(--line);
+    }
+    nav.toc .toctitle { display: none; }
+    nav.toc .toclabel {
+      display: block; cursor: pointer; padding: 14px 2px;
+      font-family: var(--body); font-size: 14px; font-weight: 600;
+      letter-spacing: 0.08em; text-transform: uppercase;
+      color: var(--accent-ink); -webkit-user-select: none; user-select: none;
+    }
+    nav.toc .toclabel::after { content: "  \25BE"; }
+    nav.toc .toctoggle:checked ~ .toclabel::after { content: "  \25B4"; }
+    nav.toc .toclinks { display: none; }
+    nav.toc .toctoggle:checked ~ .toclinks {
+      display: block; max-height: 55vh; overflow-y: auto;
+      padding: 2px 0 14px; -webkit-overflow-scrolling: touch;
+    }
+    /* The sidebar sets mono at 12px and the links inherit it. On a phone that
+       is SMALLER than the 15px body text and in a narrower face, so the list
+       was present and still unreadable. Body face, body size, and a tap target
+       that clears the 44px minimum. */
+    nav.toc .toclinks a {
+      font-family: var(--body); font-size: 15px; line-height: 1.3;
+      padding: 8px 0 8px 12px; color: var(--ink);
+    }
+    body { font-size: 15px; }
+    pre { font-size: 12px; padding: 14px 14px; }
+    section { margin-top: 40px; }
+    .specs { gap: 0 22px; }
+    .layout code { white-space: normal; overflow-wrap: anywhere; }
+  }
+  header { border-bottom: 2px solid var(--ink); padding-bottom: 28px; margin-bottom: 12px; }
+  .eyebrow { font-family: var(--mono); font-size: 12px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--accent); margin: 0 0 14px; }
+  h1 { font-family: var(--mono); font-size: clamp(23px, 4.2vw, 32px); line-height: 1.25; margin: 0 0 14px; letter-spacing: -0.01em; text-wrap: balance; }
+  .lede { color: var(--muted); margin: 0 0 18px; max-width: 64ch; }
+  .specs { display: flex; flex-wrap: wrap; gap: 0 32px; padding: 18px 0; border-bottom: 1px solid var(--line); }
+  .spec { font-family: var(--mono); font-size: 13px; padding: 6px 0; max-width: 46ch; }
+  .spec b { display: block; font-weight: 400; color: var(--muted); font-size: 11px; letter-spacing: 0.1em; text-transform: uppercase; }
+  section { margin-top: 52px; scroll-margin-top: 58px; }
+  /* WHERE AM I. The page is long and the contents list, sticky though it is,
+     never says which entry you are currently inside. The chapter heading pins
+     itself to the top of the column while you are in that chapter and is
+     pushed off by the next one, so the answer is always on screen. No script:
+     this is position:sticky and nothing else. scroll-margin-top matches the
+     bar height so an anchor link does not land underneath it. */
+  .chapbar { position: sticky; top: 0; z-index: 4; background: var(--ground);
+             border-bottom: 1px solid var(--line); margin: 0 0 16px;
+             padding: 9px 0 7px; display: flex; align-items: baseline;
+             gap: 10px; flex-wrap: wrap; }
+  .chapbar .fno { margin: 0; flex: none; }
+  .chapbar h2 { margin: 0; font-size: 17px; }
+  .fno { font-family: var(--mono); font-size: 12px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--muted); margin: 0 0 6px; }
+  .fno::before { content: "§ "; color: var(--accent); }
+  .rt { font-family: var(--mono); font-size: 14.5px; font-weight: 600; letter-spacing: 0.06em; color: var(--ink); margin: 30px 0 8px; padding-left: 10px; border-left: 3px solid var(--accent); }
+  h2 { font-family: var(--mono); font-size: 20px; line-height: 1.35; margin: 0 0 14px; text-wrap: balance; }
+  h3 { font-family: var(--mono); font-size: 15px; line-height: 1.4; margin: 28px 0 10px; text-wrap: balance; }
+  p { margin: 0 0 14px; max-width: 74ch; }
+  p:last-child { margin-bottom: 0; }
+  code { font-family: var(--mono); font-size: 0.88em; background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 1px 6px; white-space: nowrap; }
+  .num { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+  strong { color: var(--accent-ink); }
+  .callout { border-left: 3px solid var(--accent); background: var(--surface); padding: 14px 18px; margin: 18px 0; border-radius: 0 12px 12px 0; }
+  .callout p { margin: 0; }
+  .callout p + p { margin-top: 10px; }
+  .callout .tag { font-family: var(--mono); font-size: 11px; letter-spacing: 0.12em; text-transform: uppercase; color: var(--accent-ink); display: block; margin-bottom: 6px; }
+  .callout.warn { border-left-color: var(--bad); }
+  .callout.warn .tag { color: var(--bad); }
+  .tablebox { overflow-x: auto; margin: 18px 0; }
+    /* Wide reference tables. Without table-layout:fixed the browser sizes
+       columns in proportion to their content, so a 500-character prose cell
+       starves a 7-character one like "262,144" and every short column
+       collapses to a stack of single characters. Fixed layout + an explicit
+       colgroup gives each column the share it actually needs, and min-width
+       makes .tablebox scroll on a narrow screen instead of crushing them. */
+    .wide-table { table-layout: fixed; min-width: 860px; }
+    .wide-table th, .wide-table td { padding-right: 16px; overflow-wrap: break-word; }
+    /* td.n carries white-space:nowrap for short numeric cells. Some cells in
+       these tables wear class="n" while holding a sentence, which under auto
+       layout merely widened the column and under fixed layout overflows into
+       the next one. Inside a wide-table, .n keeps its mono/tabular numerals
+       and loses the nowrap; nowrap is then opt-in via .nw only. The .nw rule
+       must come AFTER and match specificity (0,2,1) to win. */
+    .wide-table td.n { white-space: normal; }
+    .wide-table td.nw, .wide-table th.nw { white-space: nowrap; }
+    .tablebox { scrollbar-width: thin; }
+    /* Do NOT narrow tables on a phone. They live in .tablebox, which scrolls,
+     so a smaller min-width buys no space - it only squeezes columns whose
+     widths are already fixed by table-layout: fixed, and fixed columns do
+     not clip their overflow, they let it run into the neighbouring cell.
+     This rule used to cut 860 to 760 on exactly the screen where the
+     overlap shows. Scrolling is the correct answer on a narrow screen. */
+  @media (max-width: 940px) { .wide-table { min-width: 860px; } }
+  .flags { text-decoration: underline dotted var(--muted); text-underline-offset: 3px; cursor: help; }
+  .hint { font-size: 10px; letter-spacing: 0.04em; text-transform: none; color: var(--muted); }
+  details.cmds { margin: 14px 0 18px; }
+  details.cmds summary { font-family: var(--mono); font-size: 12.5px; color: var(--accent-ink); cursor: pointer; padding: 8px 0; }
+  details.cmds pre { margin-top: 8px; }
+  table { border-collapse: collapse; width: 100%; font-size: 14px; }
+  th { font-family: var(--mono); font-size: 11px; letter-spacing: 0.1em; text-transform: uppercase; color: var(--muted); font-weight: 400; text-align: left; padding: 8px 14px 8px 0; border-bottom: 2px solid var(--ink); }
+  td { padding: 9px 14px 9px 0; border-bottom: 1px solid var(--line); vertical-align: top; }
+  td.n { font-family: var(--mono); font-variant-numeric: tabular-nums; white-space: nowrap; }
+  tr.hl td { background: var(--surface); }
+  .chip { font-family: var(--mono); font-size: 9.5px; letter-spacing: 0.07em; text-transform: uppercase; padding: 1px 5px; border-radius: 4px; border: 1px solid var(--line); color: var(--muted); background: var(--surface); white-space: nowrap; }
+  .chip.m { color: var(--accent-ink); border-color: var(--accent); }
+  .chip.d { border-style: dashed; }
+  .chip.u { color: var(--bad); border-color: var(--bad); }
+  .glossary dt { font-family: var(--mono); font-size: 13.5px; font-weight: 600; color: var(--accent-ink); margin-top: 14px; }
+  .glossary dd { margin: 4px 0 0; max-width: 74ch; }
+  .glossary dt:first-child { margin-top: 0; }
+  figure { margin: 22px 0; padding: 0; }
+  figure svg { width: 100%; height: auto; display: block; }
+  figure img { max-width: 100%; height: auto; display: block; border-radius: 8px; border: 1px solid var(--panel-line); }
+  figcaption { font-family: var(--mono); font-size: 12px; color: var(--muted); margin-top: 8px; }
+  .axis-t { font-family: var(--mono); font-size: 11px; fill: var(--muted); }
+  .dlabel { font-family: var(--mono); font-size: 11.5px; fill: var(--ink); }
+  .dlabel-m { font-family: var(--mono); font-size: 11.5px; fill: var(--muted); }
+  pre { font-family: var(--mono); font-size: 13px; line-height: 1.7; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 18px 20px; overflow-x: auto; margin: 18px 0; }
+  pre .c { color: var(--muted); }
+  pre .f { color: var(--accent-ink); }
+  footer { margin-top: 64px; padding-top: 18px; border-top: 1px solid var(--line); font-family: var(--mono); font-size: 12px; color: var(--muted); }
+  a { color: var(--accent-ink); }
+  ul { margin: 0 0 14px; padding-left: 22px; max-width: 74ch; }
+  li { margin-bottom: 6px; }
+  ol { margin: 0 0 14px; padding-left: 24px; max-width: 74ch; }
+  sup.cref { font-family: var(--mono); font-size: 0.68em; }
+  sup.cref a { color: var(--muted); text-decoration: none; border-bottom: 1px dotted var(--muted); }
+  sup.cref a:hover { color: var(--accent-ink); border-bottom-color: var(--accent-ink); }
+  .retraction { border-left: 3px solid var(--bad); background: var(--surface); padding: 14px 18px; margin: 14px 0; border-radius: 0 12px 12px 0; }
+  .retraction .rtag { font-family: var(--mono); font-size: 10px; letter-spacing: 0.1em; text-transform: uppercase; color: var(--bad); display: block; margin-bottom: 4px; }
+  .retraction p { margin: 0 0 8px; font-size: 14px; max-width: 74ch; }
+  .retraction p:last-child { margin-bottom: 0; }
+  .retraction s { color: var(--muted); text-decoration-thickness: 1px; }
+
+  /* ====================================================================
+     LINKEDIN-STYLE TYPOGRAPHY PASS, 2026-08-27.
+
+     The page set font-family: var(--mono) on 24 selectors - h1, h2, h3,
+     recipe titles, table headers, glossary terms, chips, the contents
+     list, the footer. Monospace gives every glyph the width of the widest
+     one, which fights the eye at small sizes, and those are precisely the
+     elements a reader SCANS rather than reads.
+
+     Mono is kept where alignment or code-ness is the point: code, pre,
+     tabular figures, numeric cells. Everything else takes the UI stack.
+
+     This is an override block on purpose. Deleting it restores the
+     previous look exactly, and it cannot half-apply the way editing 24
+     scattered rules could.
+     ==================================================================== */
+  :root {
+    --ui: -apple-system, system-ui, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    --accent: #0a66c2;
+    --accent-ink: #0a66c2;
+    --ink: #000000e6;
+    --muted: #00000099;
+    --line: #00000026;
+    --surface: #f4f2ee;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --accent: #70b5f9; --accent-ink: #70b5f9;
+      --ink: #ffffffe6; --muted: #ffffff99; --line: #ffffff26;
+      --surface: #1b1f23;
+    }
+  }
+
+  /* headings: sans, heavier, and a step larger at every level */
+  h1 { font-family: var(--ui); font-weight: 600; letter-spacing: -0.02em;
+       font-size: clamp(26px, 4.4vw, 34px); }
+  h2 { font-family: var(--ui); font-weight: 600; letter-spacing: -0.01em;
+       font-size: 24px; line-height: 1.3; }
+  h3 { font-family: var(--ui); font-weight: 600; font-size: 18px;
+       line-height: 1.4; }
+
+  /* recipe titles were 14.5px mono with 0.06em tracking - three things
+     working against legibility at once */
+  .rt { font-family: var(--ui); font-weight: 600; font-size: 16px;
+        letter-spacing: 0; border-left-color: var(--accent); }
+  .eyebrow { font-family: var(--ui); font-weight: 600; letter-spacing: 0.06em; }
+
+  /* scanned furniture: sans, and big enough to read */
+  .spec, .fno, .callout .tag, .glossary dt, figcaption,
+  .dlabel, .dlabel-m, .axis-t, footer, sup.cref,
+  .retraction .rtag, details.cmds summary, nav.toc {
+    font-family: var(--ui);
+  }
+  .chip { font-family: var(--ui); font-size: 11px; letter-spacing: 0.04em;
+          padding: 2px 7px; border-radius: 10px; font-weight: 600; }
+  .hint { font-size: 12px; }
+  .small { font-size: 13px; }
+  .callout .tag { font-weight: 600; letter-spacing: 0.04em; }
+  .glossary dt { font-weight: 600; }
+
+  /* table headers are scanned, so sans; numeric CELLS keep mono because
+     the whole point of a figure column is that the digits line up */
+  /* TABLES HAD THE SAME THREE PROBLEMS AS THE CODE CHIPS, in four places.
+
+     th was 11px uppercase, tracked 0.1em, in muted grey - the previous pass
+     changed only its FACE and weight and left the size, tracking and colour
+     alone, so it stayed a small pale label. Body text on the page is 16px and
+     the tables were set at 14. And td.n carries the figures in monospace at
+     weight 400, which is the same light face that made the flags fade.
+
+     Numbers in a results table are the payload. They should be the most solid
+     thing in the row. */
+  table { font-size: 15px; }
+  th { font-family: var(--ui); font-weight: 600; font-size: 12px;
+       letter-spacing: 0.04em; color: var(--label); }
+  td { color: var(--ink); }
+  td.n { font-family: var(--mono); font-weight: 600; font-variant-numeric: tabular-nums;
+         letter-spacing: -0.005em; }
+
+  /* Highlighted rows read against --surface, which the restyle redefined to
+     the warm PAGE ground - so an emphasised row was being tinted the colour of
+     the area outside the card and barely separated from the plain rows beside
+     it. Its own token, a tint of the accent, the way the code chips got one. */
+  :root { --row-hl: rgba(10,102,194,0.06); }
+  @media (prefers-color-scheme: dark) { :root { --row-hl: rgba(112,181,249,0.10); } }
+  tr.hl td { background: var(--row-hl); }
+
+  /* THIRD INSTANCE OF THE SAME MISTAKE. `pre` also reads
+     `background: var(--surface)`, and the restyle redefined --surface to the
+     warm page ground and handed it to the body. So the command blocks are now
+     tinted the colour of the area OUTSIDE the card they sit on, which is why
+     they read as a washed-out slab rather than a panel.
+
+     Code chips, highlighted rows and now command blocks: every component that
+     used --surface as a FILL broke the moment --surface became the PAGE.
+     Each gets its own token. The rule, stated so it is not learned a fourth
+     time: a surface token that paints the page cannot also paint things that
+     must stand ON the page. */
+  :root { --panel: #f7f8fa; --panel-line: rgba(0,0,0,0.10); }
+  @media (prefers-color-scheme: dark) {
+    :root { --panel: #16191d; --panel-line: rgba(255,255,255,0.12); }
+  }
+  pre { background: var(--panel); border-color: var(--panel-line); }
+  /* Swept rather than waited for. SEVEN rules filled with var(--surface) and
+     three had been repaired one complaint at a time; these are the rest, found
+     by searching the stylesheet for the pattern instead of for the symptom. */
+  .callout { background: var(--panel); border-color: var(--panel-line); }
+  .retraction { background: var(--panel); border-color: var(--panel-line); }
+  .chip { background: transparent; }
+
+  /* Comment lines inside a command block were --muted at 60% black on that
+     panel. They carry the REASON each flag is there - the thing the block is
+     worth reading for - and they were the faintest text on the page. */
+  pre .c, .c { color: var(--label); }
+  pre .f { color: var(--accent-ink); font-weight: 600; }
+
+  /* .chip.d set a dashed border and no colour, so a DERIVED marker inherited
+     whatever ran around it and washed out beside the outlined MEASURED one.
+     Provenance markers are the page's own honesty labels; they have to be
+     readable or they are decoration. */
+  .chip { color: var(--label); border-color: var(--line); }
+  .chip.d { border-style: dashed; color: var(--label); border-color: rgba(0,0,0,0.28); }
+  .chip.m { color: var(--accent); border-color: var(--accent); }
+  .chip.u { color: var(--bad); border-color: var(--bad); }
+  @media (prefers-color-scheme: dark) {
+    .chip.d { border-color: rgba(255,255,255,0.30); }
+  }
+  /* .num MARKS A NUMBER FOR EMPHASIS and it is used inline in prose far more
+     than in tables - "spent about <span class=num>12.9</span> hours". Setting
+     it in mono made it RECEDE instead: monospace has a smaller x-height than
+     the sans around it at the same px, so the digit a sentence is built on
+     rendered smaller and lighter than the words either side of it. That was my
+     error in the previous pass - I kept mono on .num reasoning about column
+     alignment, in a class that is mostly not in a column.
+
+     So: inline numbers inherit the surrounding face and gain weight, which is
+     what emphasis means. Only td.n - an actual numeric table cell, where the
+     whole point is that digits line up down the column - stays monospaced. */
+  .num { font-family: inherit; font-weight: 600; font-variant-numeric: tabular-nums;
+         font-feature-settings: "tnum"; }
+  td.n { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+  td.n .num, th .num { font-family: var(--mono); font-weight: 600; }
+
+  /* The spec strip was 13px mono values under 11px grey uppercase labels with
+     0.1em tracking. Small, monospaced, letterspaced AND low-contrast, which is
+     four things at once. */
+  .spec { font-family: var(--ui); font-size: 15px; line-height: 1.5; }
+  .spec b { font-size: 12px; letter-spacing: 0.05em; font-weight: 600;
+            color: var(--label); }
+
+  /* 60% black on white is 5.7:1 - it passes, and it still reads as washed out
+     at 11-12px. Labels get a darker grey than running prose does. */
+  :root { --label: #000000a6; }
+  :root { --label: rgba(0,0,0,0.72); }
+  @media (prefers-color-scheme: dark) { :root { --label: rgba(255,255,255,0.72); } }
+
+  /* LinkedIn-ish surfaces: a warm ground with white cards, soft radius,
+     hairline borders instead of hard rules */
+  body { background: var(--surface); }
+  .layout { background: var(--ground); border-radius: 8px;
+            box-shadow: 0 0 0 1px var(--line); }
+  .callout { border-radius: 8px; }
+  pre { border-radius: 8px; }
+  table { border-radius: 6px; }
+
+  /* INLINE CODE WAS GREY ON GREY, and I caused it. `code` has always read
+     `background: var(--surface)`, and the restyle redefined --surface from
+     #f5f5f7 to the warm #f4f2ee AND handed it to the page background. One
+     token was then doing two jobs that need different values: the ground
+     behind the card, and a pill that has to stand off the card. `code` also
+     set no colour of its own, so the text inside inherited whatever ran
+     around it.
+
+     Code chips get their own two tokens now - a light tint of the accent and
+     a dark ink to sit on it - so a flag is legible on its own terms and the
+     page ground can change without dragging the chips with it. */
+  :root { --code-bg: rgba(10,102,194,0.09); --code-ink: #08243d;
+          --code-line: rgba(10,102,194,0.22); }
+  @media (prefers-color-scheme: dark) {
+    :root { --code-bg: rgba(112,181,249,0.15); --code-ink: #e3f0ff;
+            --code-line: rgba(112,181,249,0.30); }
+  }
+  /* STILL READING THIN after the background was fixed, and for three reasons
+     stacked: the mono stack is a light face at text sizes, the weight was 400,
+     and 0.9em put it BELOW the prose around it. A flag name is the thing a
+     reader came to copy - it should sit heavier than the sentence carrying it,
+     not lighter. Weight 600, size back to parity, and the ink darkened from a
+     mid navy to near-black so the glyphs hold colour at small sizes instead of
+     greying out. */
+  /* INLINE CODE LEAVES MONOSPACE. Weight 600 was not enough and could not be:
+     a monospace face has thinner strokes and looser fitting than the sans
+     beside it, so a chip set in mono reads lighter than its sentence at ANY
+     weight short of bold. Three passes tried to win that on colour, size and
+     weight while leaving the face alone.
+
+     An inline flag does not need character alignment - nothing lines up under
+     it. It needs to be read and copied. So it takes the UI face at 700, and
+     the tinted pill and border go on carrying the this-is-a-literal signal.
+     Monospace stays where alignment IS the point: pre blocks and numeric
+     table cells. */
+  code { font-family: var(--ui); font-weight: 700; font-size: 0.94em;
+         letter-spacing: 0; background: var(--code-bg); color: var(--code-ink);
+         border-color: var(--code-line); padding: 2px 7px; }
+  pre code { font-family: var(--mono); font-weight: inherit; font-size: inherit;
+             background: none; border: 0; padding: 0; }
+  /* a chip inside a heading or a bold run should not fight the weight it sits in */
+  h1 code, h2 code, h3 code, b code, strong code { color: inherit;
+         background: var(--code-bg); }
+
+  /* links pick up the accent rather than staying ink-coloured */
+  .content a { color: var(--accent); }
+</style>
+</head>
+
+<body>
+
+<div class="layout">
+<nav class="toc" aria-label="Contents">
+  <input type="checkbox" id="toctoggle" class="toctoggle">
+  <label for="toctoggle" class="toclabel">Contents</label>
+  <div class="toctitle">Contents</div>
+  <div class="toclinks">
+  <a href="#s01">01 · The answer, and what was measured</a>
+  <a href="#s01-rec" style="padding-left:22px">&rarr; the recommendation in one screen</a>
+  <a href="#s02">02 · Plain words: every term used here</a>
+  <a href="#s03">03 · The model in one screen</a>
+  <a href="#s04">04 · The recipe: run.bat, the launcher, pi</a>
+  <a href="#s04-menu" style="padding-left:22px">every launcher pick</a>
+  <a href="#s04-pi" style="padding-left:22px">pi set-up</a>
+  <a href="#s05">05 · The Windows fix: from 131 to 441&nbsp;t/s</a>
+  <a href="#s06">06 · Speed: seppia against llama.cpp</a>
+  <a href="#s06-t1" style="padding-left:22px">at temperature 1.0, as pi runs it</a>
+  <a href="#s06-drafters" style="padding-left:22px">drafters compared</a>
+  <a href="#s07">07 · Speed as the context fills: 262K against 1M</a>
+  <a href="#s07-reread" style="padding-left:22px">what a full re-read costs</a>
+  <a href="#s07-verdict" style="padding-left:22px">&rarr; the context size for pi</a>
+  <a href="#s08">08 · Two conversations: sub-agents and parking</a>
+  <a href="#s08-parallel" style="padding-left:22px">llama.cpp's --parallel, compared</a>
+  <a href="#s09">09 · Drafters: MTP, DFlash2, suffix</a>
+  <a href="#s09-llama" style="padding-left:22px">what llama.cpp supports</a>
+  <a href="#s10">10 · KV formats, and what seal2 is</a>
+  <a href="#s11">11 · Using it from pi: what keeps it fast</a>
+  <a href="#s-corrections">Corrections &mdash; what this page got wrong</a>
+  <a href="#s12">12 · Sources, runs, and what was not measured</a>
+  <a href="#s12-external" style="padding-left:22px">external sources, graded</a>
+  <a href="#s12-runs" style="padding-left:22px">this page's own runs</a>
+  <a href="#s12-negative" style="padding-left:22px">what was not measured</a>
+  <a href="#sA">A · Building seppia on Windows</a>
+  <a href="#sB">B · The llama.cpp command, flag by flag</a>
+  </div>
+</nav>
+
+<div class="content">
+<header>
+  <p class="eyebrow">Field guide · Local inference</p>
+  <h1>Qwen4-35B-A3B on a 24&nbsp;GB RTX&nbsp;3090: seppia, llama.cpp, and the settings for a coding agent</h1>
+  <p class="lede">Qwen's 35B mixture-of-experts model, run locally on one RTX&nbsp;3090 under Windows 11 for the pi coding agent. It was measured on 2026-12-12 with two engines, four drafter setups, two KV-cache formats and contexts up to a million tokens. The launcher to copy is in <a href="#s04">&sect;04</a>, and every recommendation carries the measurement behind it.</p>
+  <p style="font-size:14px; max-width:74ch; margin:0 0 10px"><strong>Evidence tier.</strong> Everything here was measured on one machine: an RTX&nbsp;3090 (350&nbsp;W limit, PCIe&nbsp;4.0&nbsp;x16, driver 610.88), 32&nbsp;GB DDR4 and Windows&nbsp;11. The engines were seppia v0.6.4 (commit <code>65f7881</code> plus two local patches, CUDA 12.8) and llama.cpp b13171 (CUDA 12.4 release). The headline speeds come from seppia's own benchmark suite, and each configuration ran once; the context-fill and parking tests are single runs too, marked <span class="chip u">n=1</span>. The owner of the PC set the questions. Claude (Opus 5.5) ran the measurements and wrote this page. Corrections are <a href="#s-corrections">listed</a>; instruments, run logs and what was never measured are in <a href="#s12">&sect;12</a>.</p>
+  <details style="font-size:14px; max-width:74ch; margin:0 0 6px">
+    <summary style="cursor:pointer; color:var(--accent-ink); font-family:var(--mono); font-size:12px">Full provenance &mdash; dates, hours, rounds, confidence tiers</summary>
+    <p style="margin:10px 0 6px"><b>Round 1, 2026-12-12, 01:26&ndash;04:13 (UTC+8).</b> seppia built from source and patched; the model and drafters downloaded and hash-checked; llama.cpp b13171 downloaded; pi set up; seppia benchmarked. A Windows Update restart at 04:13 ended the session mid-benchmark.</p>
+    <p style="margin:0 0 6px"><b>Round 2, 2026-12-12, from 12:51.</b> llama.cpp b13171 benchmarked with each drafter; launcher picks 1, 2, 5 and 7 smoke-tested with text, tool calls and images; pi tested headless at each thinking level and through <code>run.bat</code>; context-fill runs to 247K (fp8, twice) and 987K (seal2); conversation switching with and without parking; temperature&nbsp;1.0 runs; drafter comparisons on copy-heavy edits.</p>
+    <p style="margin:0 0 6px"><b>Confidence tiers.</b> <strong>Solid</strong>, meaning several sets or several hundred requests behind one figure: the benchmark speeds in <a href="#s06">&sect;06</a> and the Windows pin effect in <a href="#s05">&sect;05</a>. <strong>Smoke-tier</strong>, meaning one run and a few requests: the context-fill runs in <a href="#s07">&sect;07</a> (three single runs that agree on a flat curve), the parking timings in <a href="#s08">&sect;08</a>, and the edit tests.</p>
+    <p style="margin:0"><b>Not measured at all</b>, and named rather than estimated: answer quality at seal2 against fp8 beyond a recall check, llama.cpp with <code>--parallel 2</code>, and seppia built with CUDA 13.4. The full list is in <a href="#s12-negative">&sect;12</a>.</p>
+  </details>
+</header>
+
+<div class="specs">
+  <div class="spec"><b>Model</b>Qwen4-35B-A3B · MoE 256 experts · 40 layers</div>
+  <div class="spec"><b>Native context</b>1,048,576 tokens</div>
+  <div class="spec"><b>Files (Unsloth UD-IQ4_XS)</b>20.52 + 11.52 GB, + 0.90 GB vision</div>
+  <div class="spec"><b>Decode · seppia · DFlash2 · temp 0</b>440.5&nbsp;t/s <span class="chip m">meas</span></div>
+  <div class="spec"><b>Same, llama.cpp's best</b>148.8&nbsp;t/s <span class="chip m">meas</span></div>
+  <div class="spec"><b>Engine</b>seppia v0.6.4, <code>65f7881</code> + 2 patches</div>
+</div>
+
+<section id="s01">
+  <div class="chapbar">
+  <p class="fno">01</p>
+  <h2>The answer, and what was measured</h2>
+  </div>
+
+  <p>This page records how one 35-billion-parameter model was set up to serve a coding agent on one consumer graphics card, and what was learned on the way. It covers one model, one card and one operating system. If all you want is a working configuration, go to <a href="#s04">&sect;04</a>.</p>
+
+  <div class="callout">
+  <span class="tag">How to read every number on this page</span>
+  <p><strong>Three labels.</strong> <span class="chip m">measured</span> means it came off this machine on 2026-12-12, with its conditions attached. <span class="chip d">derived</span> means it was calculated from measured numbers, with the arithmetic nearby. <span class="chip">cited</span> means it came from somebody else's document, linked in <a href="#s12">&sect;12</a>. A figure resting on a single run carries <span class="chip u">n=1</span>.</p>
+  <p><strong>Conditions travel with numbers.</strong> Every speed is decode tokens per second, unless it says otherwise. Each carries its engine, drafter, KV format, context and temperature. "Temperature 0" figures come from seppia's benchmark suite, which is how seppia's own README reports speed. "Temperature 1.0" is how pi actually samples, and is the better guide to daily use.</p>
+  </div>
+
+  <div class="callout" id="s01-rec">
+    <span class="tag">The recommendation</span>
+    <p><b>Use seppia, and start it with <code>run.bat</code>: fp8 KV at 262,144 tokens, the hybrid drafter (DFlash2 plus suffix copying), and 3&nbsp;GB of RAM parking when at least 17,500&nbsp;MB of RAM is free.</b> At temperature 1.0, as pi samples, it wrote 409.9&nbsp;t/s on the benchmark's short sets against llama.cpp's best of 137.8 <span class="chip m">meas</span>, about 3&times; <span class="chip d">der</span>. It rewrote code it had read at 820&ndash;859&nbsp;t/s, and kept its speed to 247K tokens deep.</p>
+    <p><b>Take 524K only when a session needs it:</b> <code>run.bat long</code> and pi's <code>qwen4-long</code> model. That needs the seal2 KV format. As pi runs it, seal2 matched fp8 on the short sets and was 7% slower on agent sessions; at temperature 0 it was up to 31% slower after a 242K-token prompt, and a full re-read at 525K takes 96&nbsp;s (<a href="#s07-verdict">&sect;07</a>).</p>
+    <p><b>In pi</b>, <code>qwen4/qwen4-35b-a3b</code> is the default model, at thinking level <code>high</code>. Pick a thinking level when a long session starts and keep it, because changing it re-reads the whole conversation. With parking, sub-agents, a second window or the chat page cost about a tenth of a second when you return to a conversation (<a href="#s08">&sect;08</a>).</p>
+  </div>
+
+  <h3 id="s01-learned">The six things worth knowing</h3>
+  <ol>
+    <li><b>seppia is about three times as fast as llama.cpp on this model.</b> At temperature 0 it decoded <span class="num">440.5</span>&nbsp;t/s against llama.cpp's best of <span class="num">148.8</span> <span class="chip m">meas</span>, and it reads prompts about twice as fast. A 1920&times;1080 image took 0.7&nbsp;s instead of 27.8&nbsp;s (<a href="#s06">&sect;06</a>).</li>
+    <li><b>On Windows, seppia first ran at a third of that speed.</b> The graphics driver charges video memory against Windows' commit limit, so seppia saw no room to pin its 10.73&nbsp;GiB lookup table in RAM. A 60-line patch fixed it (<a href="#s05">&sect;05</a>).</li>
+    <li><b>Speed does not fall as the context fills</b>, up to the 262K used with fp8: in two single runs at temperature 1.0, code was written at 332&ndash;443&nbsp;t/s with DFlash2 alone and 279&ndash;421 with hybrid, from 3K to 247K tokens deep, with no trend. The cost of depth is the time to re-read a conversation from scratch: 38&nbsp;s at 245K (<a href="#s07">&sect;07</a>).</li>
+    <li><b>1M tokens fit on the card, at a price.</b> The seal2 KV format makes a million tokens fit in about 3.3&nbsp;GiB, but it turns off tree verification. At temperature 0 that cost 4% on the short sets, 18% on agent sessions and 31% after a 242,523-token prompt; as pi runs it (hybrid, temperature 1.0), 0% and 7%. A full re-read of a million tokens takes 212&nbsp;s (<a href="#s10">&sect;10</a>).</li>
+    <li><b>Switching conversations is the hidden cost, and RAM parking removes it.</b> seppia keeps one conversation on the card. With 3&nbsp;GB of RAM parking, going back to an 89K-token conversation took 0.14&nbsp;s instead of 12.8&nbsp;s (<a href="#s08">&sect;08</a>).</li>
+    <li><b>The thinking level is part of the prompt's first line.</b> Changing it mid-session makes the engine re-read the whole conversation (<a href="#s11">&sect;11</a>).</li>
+  </ol>
+</section>
+
+
+<section id="s02">
+  <div class="chapbar">
+  <p class="fno">02</p>
+  <h2>Plain words: every term used here</h2>
+  </div>
+
+  <p>These are the technical words this page uses without stopping to explain them again. Each is defined once, here, with one of this page's own numbers where that makes it concrete.</p>
+  <div class="callout">
+  <dl class="glossary">
+    <dt>Qwen4-35B-A3B</dt>
+    <dd>Qwen's 2026-12-03 open-weight model: 35&nbsp;billion parameters in the main network, of which about 3&nbsp;billion work on each token ("A3B"). It is a <i>mixture of experts</i>: every layer holds 256 small expert networks and a router picks 8 of them, plus 1 shared expert, per token. That is why a 35B model decodes at about 186 tokens per second on one consumer card with no drafter, and 350&ndash;440 with one.</dd>
+
+    <dt>Gated DeltaNet and Qwen Sparse Attention</dt>
+    <dd>The model's two kinds of layer. 30 of its 40 layers are Gated DeltaNet, a recurrent layer with a fixed-size state and no growing cache. The other 10 are attention layers, and each of those reads at most <span class="num">2,048</span> tokens per step, chosen by a small indexer from the whole context. This is why speed barely changes as the context fills (<a href="#s07">&sect;07</a>).</dd>
+
+    <dt>N-gram table, "PLE", "engram"</dt>
+    <dd>A 20.48-billion-value lookup table the model consults once per token, keyed by the last two or three tokens. At 4.5 bits per value it is <span class="num">10.73</span>&nbsp;GiB, the whole of the second GGUF file. Each token reads only 16 rows (about 1.1&nbsp;KB), so the table can live in system RAM while the GPU reads it over PCIe. Unsloth calls it "engram"; the engines call it the PLE table.</dd>
+
+    <dt>Pinned memory, the "pin"</dt>
+    <dd>RAM that Windows promises never to move or page out, so the graphics card can read it directly. seppia pins the 10.73&nbsp;GiB table. When it cannot, it reads the table from the SSD instead, and runs at about a third of the speed (<a href="#s05">&sect;05</a>).</dd>
+
+    <dt>Prefill and decode</dt>
+    <dd><i>Prefill</i> is reading the prompt: everything in the conversation that the engine has not already processed. <i>Decode</i> is writing the answer, one verified step at a time. Speeds here are in tokens per second (t/s). A token is about three to four characters of English or code.</dd>
+
+    <dt>TTFT</dt>
+    <dd>Time to first token: how long after sending a message the answer starts to appear. In an agent session it is mostly prefill of whatever is new.</dd>
+
+    <dt>KV cache and prefix cache</dt>
+    <dd>The KV cache is the engine's working memory of the conversation so far. Because it is kept, a follow-up message only needs its new tokens read: seppia started follow-up answers in <span class="num">0.16</span>&nbsp;s <span class="chip m">meas</span>. Reusing it for a new request is "prefix caching". seppia keeps one conversation's cache on the card at a time (<a href="#s08">&sect;08</a>).</dd>
+
+    <dt>fp8, int8 and seal2</dt>
+    <dd>Formats for storing the KV cache. fp8 stores each value in 8 bits: about 10&nbsp;KB per token for this model. seppia accepts <code>kv=int8</code> and runs it as fp8. seal2 is seppia's compressed format at about 2.4 bits per value, about 3.1&nbsp;KB per token, which is what lets 1M tokens fit on a 24&nbsp;GB card. seal2 is not a drafter (<a href="#s10">&sect;10</a>).</dd>
+
+    <dt>Speculative decoding, drafter</dt>
+    <dd>A cheap "drafter" guesses the next several tokens, and the big model checks all the guesses in one pass. Correct guesses are free speed; a wrong guess costs a little time. At temperature 0 the answer is exactly the text the model would have written alone; when it samples, the answer comes from exactly the same distribution.</dd>
+
+    <dt>MTP, DFlash2, suffix, hybrid</dt>
+    <dd>The drafters available for this model. <b>MTP</b> is one extra layer built into Qwen4 itself that guesses one token at a time. <b>DFlash2</b> is a separate 395M-parameter model that guesses a block of 7 tokens in one pass. <b>Suffix</b> needs no model: it copies continuations that already appear in the conversation, such as code being edited. <b>Hybrid</b> is DFlash2 plus suffix. Details in <a href="#s09">&sect;09</a>.</dd>
+
+    <dt>Accepted per round</dt>
+    <dd>seppia's <code>accept=</code> figure: how many drafted tokens the big model kept per checking pass, on average, not counting the one token it adds itself. Higher is faster. Over the whole temperature-0 benchmark, DFlash2 on fp8 KV kept <span class="num">2.87</span> per round <span class="chip d">der</span>.</dd>
+
+    <dt>Tree and chain verification</dt>
+    <dd>A chain checks one line of guesses. A tree checks several alternative branches (up to 8 tokens, up to 4 branches per position) in the same pass, so more guesses survive. seppia uses a tree only with DFlash2, an unsealed KV cache (fp8 or bf16), the n-gram table pinned in RAM, and no sampling penalties.</dd>
+
+    <dt>Temperature</dt>
+    <dd>How much randomness the model uses when picking each token. 0 is "greedy" (always the most likely token), which is how speed benchmarks are run. pi samples at 1.0, Qwen's recommended setting with thinking on, so drafts are accepted less often and real speeds are lower (<a href="#s06-t1">&sect;06</a>).</dd>
+
+    <dt>Parking</dt>
+    <dd>seppia's way of keeping other conversations' caches: when a different conversation arrives, the current cache is saved to pinned RAM or to an NVMe SSD and restored when that conversation returns, instead of being read again from scratch (<a href="#s08">&sect;08</a>).</dd>
+
+    <dt>Commit (Windows)</dt>
+    <dd>The total memory Windows has promised to programs, which must fit in RAM plus the page file. On Windows the graphics driver charges video-memory allocations to it as well, which is what tripped seppia (<a href="#s05">&sect;05</a>).</dd>
+  </dl>
+  </div>
+</section>
+
+<section id="s03">
+  <div class="chapbar">
+  <p class="fno">03</p>
+  <h2>The model in one screen</h2>
+  </div>
+
+  <p>The model facts come from the official model card, the GGUF file's own metadata or the drafter's configuration, as cited in <a href="#s12-external">&sect;12</a>. File sizes and video-memory figures were measured here.</p>
+
+  <div class="tablebox">
+  <table>
+    <tr><th>What</th><th>Value</th><th>Source</th></tr>
+    <tr><td>Parameters</td><td>35B main network, about 3.3B active per token; plus the 20.5B-value n-gram table and a 0.86B MTP layer</td><td><span class="chip">cited</span> <span class="chip d">der</span> from tensor shapes</td></tr>
+    <tr><td>Layers</td><td>40: 10 &times; (3 Gated DeltaNet + 1 Qwen Sparse Attention), every one with a 256-expert MoE (8 routed + 1 shared); hidden size 2,048</td><td><span class="chip">cited</span></td></tr>
+    <tr><td>Context</td><td><b>1,048,576 tokens natively</b>, plain RoPE (theta 10<sup>7</sup>), no YaRN scaling</td><td><span class="chip">cited</span> config and GGUF</td></tr>
+    <tr><td>Attention per step</td><td>at most 2,048 selected tokens in each of the 10 attention layers</td><td><span class="chip">cited</span></td></tr>
+    <tr><td>KV cache</td><td>only the 10 attention layers keep one: 10,240 values per token</td><td><span class="chip d">der</span></td></tr>
+    <tr><td>Vision</td><td>447M-parameter encoder (<code>mmproj-BF16.gguf</code>); one image token covers 32&times;32 pixels</td><td><span class="chip">cited</span> GGUF</td></tr>
+    <tr><td>Thinking levels</td><td><code>off</code>, <code>low</code>, <code>high</code> (default), <code>xhigh</code>; nothing else</td><td><span class="chip">cited</span> chat template</td></tr>
+    <tr><td>Sampling, thinking</td><td>temperature 1.0, top_p 0.95, top_k 20, presence penalty 0</td><td><span class="chip">cited</span> card</td></tr>
+    <tr><td>Sampling, no thinking</td><td>temperature 0.7, top_p 0.8, top_k 20, presence penalty 1.5</td><td><span class="chip">cited</span> card</td></tr>
+    <tr><td>File used here</td><td>Unsloth <code>UD-IQ4_XS</code>: 20.52&nbsp;GB weights + 11.52&nbsp;GB n-gram table (IQ4_NL) + 0.90&nbsp;GB vision</td><td><span class="chip m">meas</span> file sizes</td></tr>
+  </table>
+  </div>
+
+  <div class="callout"><span class="tag">Why it fits on a 24 GB card</span>
+  <p><strong>The weights go on the card; the big table stays in RAM.</strong> The 20.5&nbsp;GB of weights and the KV cache fit in 24&nbsp;GB. The vision encoder stays in RAM, and seppia streams it to the card layer by layer when an image arrives. The 10.73&nbsp;GiB n-gram table is read from pinned system RAM at about 1.1&nbsp;KB per token. Of the card's 24,576&nbsp;MiB, <span class="num">20,107</span>&nbsp;MiB was in use after the first request, <span class="num">22,408</span> with a 245K-token conversation, and <span class="num">23,404</span> with a 987K-token one in seal2, the Windows desktop included <span class="chip m">meas</span>.</p>
+  </div>
+
+  <div class="callout"><span class="tag">One thing that is easy to get wrong</span>
+  <p><strong>The thinking level is written at the very top of every prompt.</strong> The chat template begins each prompt with "Reasoning effort is set to &hellip;". Changing the level in the middle of a session therefore changes the first tokens of the prompt, and the engine has to read the whole conversation again (<a href="#s11">&sect;11</a>).</p>
+  </div>
+</section>
+
+<section id="s04">
+  <div class="chapbar">
+  <p class="fno">04</p>
+  <h2>The recipe: run.bat, the launcher, pi</h2>
+  </div>
+
+  <p>Four files make the set-up. <code>qwen4.bat</code> is the launcher, with a menu of seven setups. <code>run.bat</code> calls it with the recommended settings. pi's <code>models.json</code> and <code>settings.json</code> point pi at the server. The reasons behind each setting are in <a href="#s06">&sect;06</a> to <a href="#s11">&sect;11</a>.</p>
+
+  <p class="rt" id="s04-run">run.bat &mdash; <b>THE DEFAULT</b> · seppia, hybrid drafter, fp8 KV, 262,144 tokens</p>
+  <pre><span class="c">:: Daily use. "run.bat long" starts the 524,288-token seal2 setup instead.</span>
+<span class="c">:: Parking is added only when RAM allows: if a fixed parking size cannot be allocated, seppia refuses to start.</span>
+for /f %%M in ('powershell -NoProfile -Command "[int]((Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory/1024)"') do set "AVAIL=%%M"
+if %AVAIL% GEQ 17500 set "QWEN4_EXTRA=<span class="f">--kv-host-budget 3gb</span>"   <span class="c">:: 3 GB of RAM parking (&sect;08)</span>
+call qwen4.bat 1                                     <span class="c">:: or: call qwen4.bat 524288 2</span></pre>
+  <p>That expands to this seppia command for pick 1:</p>
+  <pre>seppia.exe serve Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf --model-id qwen4-35b-a3b
+  <span class="f">--ctx 262144 --quant kv=int8</span>          <span class="c">:: fp8 KV: tree verification; 524K does not fit in 24 GB in fp8 (&sect;07)</span>
+  <span class="f">--drafter hybrid --drafter-path DFlash2</span>    <span class="c">:: DFlash2 + suffix copying: 68-75% faster rewriting code, 8-11% slower on new code (&sect;06)</span>
+  <span class="f">--embed-host</span>                         <span class="c">:: token-embedding table in pinned RAM (the 3090 profile's default)</span>
+  <span class="f">--vision mmproj-BF16.gguf</span>            <span class="c">:: images: 0.7 s for 1920x1080 on the GPU</span>
+  <span class="f">--temperature 1.0 --top-p 0.95 --top-k 20 --min-p 0.0</span>   <span class="c">:: Qwen's thinking-mode sampling, for clients that send none</span>
+  <span class="f">--api-key dummy --cors-origin off</span>    <span class="c">:: no browser page can call the server behind your back</span>
+  --host 127.0.0.1 --port 1234
+  <span class="f">--kv-host-budget 3gb</span>                 <span class="c">:: from run.bat, when RAM allows</span></pre>
+  <details style="margin-top:8px"><summary style="cursor:pointer;font-size:13px;opacity:.75">Copy-paste version &mdash; the same command on one line</summary>
+<pre style="overflow-x:auto;white-space:pre;font-size:12.5px;margin-top:6px">seppia.exe serve Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf --model-id qwen4-35b-a3b --ctx 262144 --quant kv=int8 --drafter hybrid --drafter-path DFlash2 --embed-host --vision mmproj-BF16.gguf --temperature 1.0 --top-p 0.95 --top-k 20 --min-p 0.0 --api-key dummy --cors-origin off --host 127.0.0.1 --port 1234 --kv-host-budget 3gb</pre>
+  </details>
+
+  <div class="callout warn">
+    <span class="tag">Check this after every start</span>
+    <p><b>The log must show <code>PLE io=ram (UVA pinned 10.73 GiB, zero-copy GPU gather)</code>.</b> If it shows <code>PLE UVA pin skipped</code>, seppia runs at about a third of the speed. Close programs until about 15&nbsp;GB of RAM is available and start again. On Windows this also needs the page-file patch in <a href="#s05">&sect;05</a>.</p>
+  </div>
+
+  <h3 id="s04-menu">Every launcher pick, and when to take it</h3>
+  <p>Run <code>qwen4.bat</code> for a menu, or <code>qwen4.bat [off|low|high|xhigh] [context] [1-7]</code> ; a pick number skips the menu. The effort argument only affects the llama.cpp picks: seppia takes the thinking level from each request.</p>
+  <div class="tablebox">
+  <table class="wide-table" style="min-width:900px">
+    <colgroup><col style="width:4%"><col style="width:9%"><col style="width:13%"><col style="width:6%"><col style="width:10%"><col style="width:13%"><col style="width:13%"><col style="width:32%"></colgroup>
+    <tr><th>#</th><th>Engine</th><th>Drafter</th><th>KV</th><th class="nw">Context</th><th>Temp 0<br><span class="hint">all / agent t/s</span></th><th>Temp 1.0<br><span class="hint">all / agent t/s</span></th><th>When to pick it</th></tr>
+    <tr class="hl"><td class="n">1</td><td>seppia</td><td>hybrid (DFlash2 + suffix)</td><td>fp8</td><td class="n nw">262,144</td><td class="n">440.3 / 361.6</td><td class="n">409.9 / 305.7</td><td><b>The default</b> (<code>run.bat</code>). Fastest; tree verification on. pi's <code>qwen4</code> entry.</td></tr>
+    <tr><td class="n">2</td><td>seppia</td><td>hybrid</td><td>seal2</td><td class="n nw">1,048,576</td><td class="n">421.9 / 300.6</td><td class="n">411.1 / 285.6 <span class="hint">at 1M</span></td><td>Sessions over 262K. <code>run.bat long</code> starts it at 524,288. Chain drafting only.</td></tr>
+    <tr><td class="n">3</td><td>seppia</td><td>MTP + suffix</td><td>fp8</td><td class="n nw">262,144</td><td class="n">354.0 / 332.5</td><td class="n">334.0 / 298.3</td><td>If the DFlash2 drafter is missing or misbehaves.</td></tr>
+    <tr><td class="n">4</td><td>seppia</td><td>none</td><td>fp8</td><td class="n nw">262,144</td><td class="n">185.8 / 180.6</td><td class="n">&mdash;</td><td>Baseline, and for ruling the drafter out.</td></tr>
+    <tr><td class="n">5</td><td>llama.cpp</td><td>DFlash2 (3 per round)</td><td>q8_0</td><td class="n nw">262,144</td><td class="n">146.6 / 130.3</td><td class="n">124.0 / 94.4 <span class="hint">7 per round</span></td><td>Comparison. 24.2 of 24.6&nbsp;GB of video memory in use.</td></tr>
+    <tr><td class="n">6</td><td>llama.cpp</td><td>MTP (2 per round)</td><td>q8_0</td><td class="n nw">262,144</td><td class="n">148.8 / 133.8</td><td class="n">137.8 / 112.1</td><td>Comparison. <b>Collapses on long prompts:</b> 22.6&nbsp;t/s after a 242K-token prompt.</td></tr>
+    <tr><td class="n">7</td><td>llama.cpp</td><td>none</td><td>q8_0</td><td class="n nw">262,144</td><td class="n">113.0 / 108.1</td><td class="n">&mdash;</td><td>Comparison.</td></tr>
+  </table>
+  </div>
+  <p style="font-size:14px">"all" = the benchmark's short sets plus code (mt-bench, translation, summarisation, QA, maths, RAG, HumanEval); "agent" = its three 8-turn agent sessions. Pick 2's temperature-0 figures were measured at 524,288 context with plain DFlash2, its temperature-1.0 figures at 1,048,576. Pick 5's temperature-0 figures come from a run without the long-prompt windows. Measured 2026-12-12, one run each, vision off. <span class="chip m">measured</span></p>
+
+  <details class="cmds"><summary>qwen4.bat, the whole launcher (tap to expand)</summary>
+  <p style="font-size:14px">As used on 2026-12-12. The model and engine paths are this PC's.</p>
+  <pre>@echo off
+rem ============================================================================
+rem  qwen4.bat - Qwen4-35B-A3B on RTX 3090 24GB: seppia, or llama.cpp to compare
+rem ============================================================================
+rem  Measured 2026-12-12 with E:\AI\qwen4\bench\compare.py (seppia&#x27;s bench.py,
+rem  llm-serving-bench v3.3: temperature 0, text only, one request at a time).
+rem  Decode tok/s: &quot;all&quot; = short sets + code, &quot;agent&quot; = three 8-turn agent sessions.
+rem  Full notes and tables: E:\AI\qwen4\AGENTS.md. For daily use with pi, run run.bat:
+rem  pick 1 plus 3 GB of RAM parking (&quot;run.bat long&quot;: pick 2 at 524,288 tokens).
+rem  - seppia must pin its 10.73 GiB PLE table in RAM. Check the log for
+rem    &quot;PLE io=ram (UVA pinned&quot;. Without the pin: 130.7 tok/s instead of 440.5.
+rem    The pin needs ~15 GB of free RAM at start, and a seppia built with
+rem    seppia-build\win-pagefile-growth.patch (build-seppia.cmd applies it).
+rem  - [1] 440.3 all / 361.6 agent (seppia README, RTX 3090: 359.2 / 292.3).
+rem    Prefill ~7,000 tok/s; decode still 360-399 tok/s at a 242K-token prompt.
+rem    Drafter &quot;hybrid&quot; (DFlash2 + suffix copying): the same as plain dflash2
+rem    (440.5 / 368.8) on the benchmark, 824.9 against 474.8 tok/s on edits.
+rem  - [2] seal2 KV, 421.9 / 300.6 at 524K context. seal2 drafts in a chain:
+rem    4% slower than [1] on the short sets and 10-31% after long prompts (temp 0). Filled to 986,503 tokens:
+rem    codename still recalled, 248.5 tok/s writing code, 212 s to re-read.
+rem  - [3] 354.0 / 332.5   [4] 185.8 / 180.6
+rem  - [5] 146.6 / 130.3 with 3 drafts (129.6 / 111.6 with 7). Tightest VRAM:
+rem    24.2 of 24.6 GB. [6] 148.8 / 133.8, but at a 242K-token prompt it
+rem    collapses to 308 tok/s prefill and 22.6 decode. [7] 113.0 / 108.1,
+rem    prefill ~3,100-3,600 tok/s.
+rem  - pi samples at temperature 1.0, where drafts are accepted less often:
+rem    [1] 409.9 / 305.7, [2] 411.1 / 285.6 (1M), [3] 334.0 / 298.3,
+rem    [5] 124.0 / 94.4 (7 drafts), [6] 137.8 / 112.1.
+rem  - Images: seppia 0.7 s for a 1920x1080 image. llama.cpp keeps the vision
+rem    projector in RAM (its layers fill the card): 27.8 s for the same image.
+rem ----------------------------------------------------------------------------
+rem USAGE:  qwen4.bat [effort] [context] [1-7]     any order, all optional
+rem          effort  = off, low, high or xhigh. llama.cpp picks only: it is the
+rem                    thinking effort for clients that send none. pi always sends
+rem                    its own (Shift+Tab), and seppia has no such option.
+rem          context = tokens, 1024 or more (otherwise each pick&#x27;s safe default)
+rem          1-7     = the pick, skips the menu (for scripts)
+rem          No args: menu below, auto-picks [1] after 8 seconds.
+rem          Example: qwen4.bat 131072 1
+rem  QWEN4_EXTRA (environment) is added to the end of the server command, e.g.
+rem          set &quot;QWEN4_EXTRA=--kv-host-budget 3gb&quot; (seppia RAM parking). run.bat uses it.
+rem ----------------------------------------------------------------------------
+setlocal
+if not defined SEPPIA set &quot;SEPPIA=E:\AI\seppia\build\sm86\seppia.exe&quot;
+if not defined LLAMA set &quot;LLAMA=E:\AI\qwen4\llama.cpp\llama-server.exe&quot;
+set &quot;DIR=E:\AI\qwen4\model&quot;
+set &quot;MODEL=%DIR%\UD-IQ4_XS\Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf&quot;
+set &quot;MMPROJ=%DIR%\UD-IQ4_XS\mmproj-BF16.gguf&quot;
+set &quot;DFLASH2=%DIR%\DFlash2&quot;
+set &quot;DFLASH2_GGUF=%DIR%\DFlash2-gguf\dflash-Qwen4-35B-A3B-Q8_0.gguf&quot;
+rem  Both engines load their CUDA 12 DLLs from here.
+set &quot;PATH=C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA\v12.8\bin;%PATH%&quot;
+
+set PICK=
+set CTXARG=
+set EFFORT=
+ :nextarg
+rem  [%1] not &quot;%~1&quot;: an empty &quot;&quot; argument means &quot;keep the default&quot; and must not end the list.
+if [%1]==[] goto args_done
+set &quot;A=%~1&quot;
+shift
+if &quot;%A%&quot;==&quot;&quot; goto nextarg
+if /i &quot;%A%&quot;==&quot;default&quot; goto nextarg
+for %%E in (off low high xhigh) do if /i &quot;%A%&quot;==&quot;%%E&quot; set &quot;EFFORT=%%E&quot;&amp; goto nextarg
+echo %A%| findstr /r &quot;^[1-7]$&quot; &gt;nul &amp;&amp; set &quot;PICK=%A%&quot;&amp;&amp; goto nextarg
+echo %A%| findstr /r &quot;^[1-9][0-9][0-9][0-9][0-9]*$&quot; &gt;nul &amp;&amp; goto ctxarg
+echo Unknown argument &quot;%A%&quot;. Usage: qwen4.bat [off^|low^|high^|xhigh] [context] [1-7]
+pause
+exit /b 1
+ :ctxarg
+if %A% LSS 1024 (
+  echo Context %A% is too small: give 1024 or more.
+  pause
+  exit /b 1
+)
+set &quot;CTXARG=%A%&quot;
+goto nextarg
+ :args_done
+if not &quot;%PICK%&quot;==&quot;&quot; goto pick_%PICK%
+
+echo.
+echo  Qwen4-35B-A3B on the RTX 3090 - pick a setup:
+echo    [1] seppia     hybrid   int8 KV   262K  fastest: 440 t/s, agent 362. pi, default
+echo    [2] seppia     hybrid   seal2 KV  1M    sessions over 262K tokens. ~422 t/s
+echo    [3] seppia     MTP      int8 KV   262K  354 t/s. If the DFlash2 drafter misbehaves
+echo    [4] seppia     none     int8 KV   262K  186 t/s. Baseline: rules the drafter out
+echo    [5] llama.cpp  DFlash2  q8_0 KV   262K  comparison. 147 t/s (3 drafts)
+echo    [6] llama.cpp  MTP      q8_0 KV   262K  comparison. 149 t/s, crawls on 200K+ prompts
+echo    [7] llama.cpp  none     q8_0 KV   262K  comparison. 113 t/s
+echo    llama.cpp picks: images take ~30 s, and the effort argument applies only to them.
+echo.
+choice /C 1234567 /T 8 /D 1 /M &quot;Choice&quot;
+rem  choice returns 0 on Ctrl+C and 9009 if choice.exe is missing: neither is a pick.
+if %ERRORLEVEL% LSS 1 (
+  echo Cancelled.
+  exit /b 1
+)
+if %ERRORLEVEL% GTR 7 (
+  echo choice returned %ERRORLEVEL% - cannot map that to a pick.
+  pause
+  exit /b 1
+)
+goto pick_%ERRORLEVEL%
+
+ :pick_1
+set CTX=262144
+set KV=int8
+set VISION=&quot;%MMPROJ%&quot;
+rem  hybrid = DFlash2 + suffix copying. Same speed as plain dflash2 on the benchmark, 68-75% faster
+rem  when the model rewrites code it has read (bench\edit.py), as pi&#x27;s edit tool makes it do,
+rem  and 8-11% slower when it writes brand-new code next to a lot of code.
+set SPEC=--drafter hybrid --drafter-path &quot;%DFLASH2%&quot;
+goto seppia
+ :pick_2
+set CTX=1048576
+set KV=seal2
+set VISION=&quot;%MMPROJ%&quot;
+set SPEC=--drafter hybrid --drafter-path &quot;%DFLASH2%&quot;
+goto seppia
+ :pick_3
+set CTX=262144
+set KV=int8
+set VISION=&quot;%MMPROJ%&quot;
+set SPEC=--drafter mtp
+goto seppia
+ :pick_4
+set CTX=262144
+set KV=int8
+set VISION=&quot;%MMPROJ%&quot;
+set SPEC=--drafter none
+goto seppia
+ :pick_5
+set CTX=262144
+rem  3 drafts, not the drafter&#x27;s block of 7: 146.6 / 130.3 against 129.6 / 111.6 t/s (short sets, temperature 0).
+set SPEC=--spec-type draft-dflash2 -md &quot;%DFLASH2_GGUF%&quot; --spec-draft-n-max 3
+goto llama
+ :pick_6
+set CTX=262144
+set SPEC=--spec-type draft-mtp --spec-draft-n-max 2
+goto llama
+ :pick_7
+set CTX=262144
+set SPEC=--spec-type none
+goto llama
+
+ :seppia
+if not &quot;%CTXARG%&quot;==&quot;&quot; set CTX=%CTXARG%
+set &quot;EXE=%SEPPIA%&quot;
+set &quot;HINT=Build it with E:\AI\qwen4\seppia-build\build-seppia.cmd.&quot;
+if not &quot;%EFFORT%&quot;==&quot;&quot; echo NOTE: seppia takes the thinking effort from each request, so &quot;%EFFORT%&quot; is ignored.
+set ARGS=serve &quot;%MODEL%&quot; --model-id qwen4-35b-a3b --ctx %CTX% --quant kv=%KV% %SPEC% ^
+ --embed-host --vision %VISION% --temperature 1.0 --top-p 0.95 --top-k 20 --min-p 0.0 ^
+ --api-key dummy --cors-origin off --host 127.0.0.1 --port 1234 %QWEN4_EXTRA%
+goto launch
+
+ :llama
+if not &quot;%CTXARG%&quot;==&quot;&quot; set CTX=%CTXARG%
+set &quot;EXE=%LLAMA%&quot;
+set &quot;HINT=See E:\AI\qwen4\AGENTS.md for where it comes from.&quot;
+set EFFORT_FLAG=
+if not &quot;%EFFORT%&quot;==&quot;&quot; set EFFORT_FLAG=--reasoning-effort %EFFORT%
+rem  Why these flags: see the comment above L in E:\AI\qwen4\bench\compare.py. In short, -ot turns off
+rem  the automatic fit so every layer goes on the GPU, the projector stays in RAM, and the PLE table is
+rem  read into RAM once instead of memory-mapped.
+set ARGS=-m &quot;%MODEL%&quot; --mmproj &quot;%MMPROJ%&quot; --no-mmproj-offload --alias qwen4-35b-a3b -c %CTX% --parallel 1 ^
+ -fa on -ctk q8_0 -ctv q8_0 --cache-ram 2048 --load-mode none --lazy-mode off -ot per_layer_token_embd=CPU ^
+ %SPEC% --jinja %EFFORT_FLAG% --temp 1.0 --top-p 0.95 --top-k 20 --min-p 0.0 ^
+ --api-key dummy --host 127.0.0.1 --port 1234 %QWEN4_EXTRA%
+
+ :launch
+if not exist &quot;%EXE%&quot; (
+  echo Not found: %EXE%
+  echo %HINT%
+  pause
+  exit /b 1
+)
+if not exist &quot;%MODEL%&quot; (
+  echo Model not found: %MODEL%
+  pause
+  exit /b 1
+)
+rem  Any listener on port 1234 (127.0.0.1, 0.0.0.0, [::]): seppia binds with SO_REUSEADDR, so
+rem  it would start next to a server on another address instead of failing.
+netstat -an | findstr /r /c:&quot;TCP  *[^ ]*:1234  .*LISTENING&quot; &gt;nul &amp;&amp; (
+  echo Port 1234 is already in use. Close the other model server first.
+  pause
+  exit /b 1
+)
+echo &quot;%EXE%&quot; %ARGS%
+echo.
+echo  Server: http://127.0.0.1:1234/v1   Chat page: http://127.0.0.1:1234/ (key: dummy)   Ctrl+C stops it.
+echo.
+&quot;%EXE%&quot; %ARGS%
+rem  Keep the window open after a crash so the error can be read, but not after Ctrl+C
+rem  (-1073741510). &quot;if errorlevel 1&quot; would miss crashes: Windows reports them as negatives.
+if not &quot;%ERRORLEVEL%&quot;==&quot;0&quot; if not &quot;%ERRORLEVEL%&quot;==&quot;-1073741510&quot; pause</pre>
+  </details>
+  <details class="cmds"><summary>run.bat, the whole file (tap to expand)</summary>
+  <pre>@echo off
+rem ============================================================================
+rem  run.bat - Qwen4-35B-A3B for daily use with pi. Calls qwen4.bat with the
+rem  settings recommended on 2026-12-12 (reasons: AGENTS.md, &quot;Daily use&quot;).
+rem ----------------------------------------------------------------------------
+rem  run.bat        pick 1: seppia, fp8 KV, 262,144 tokens. The fastest setup.
+rem                 pi: qwen4/qwen4-35b-a3b (pi&#x27;s default model).
+rem  run.bat long   pick 2 at 524,288 tokens: seal2 KV, for sessions that
+rem                 outgrow 262K. As pi runs it: level on short prompts, 7%%
+rem                 slower in agent sessions; up to 31%% slower after a
+rem                 242K-token prompt. pi: qwen4-long/qwen4-35b-a3b.
+rem  Both add 3 GB of RAM parking (--kv-host-budget 3gb) when enough RAM is
+rem  free: a second conversation (a sub-agent, another pi window, the chat page)
+rem  is put aside in RAM instead of thrown away, so returning to it starts in
+rem  about 0.1 s instead of re-reading it (13 s at 89K tokens, 43 s at 258K).
+rem ============================================================================
+setlocal
+set &quot;PICK=1&quot;
+set &quot;CTX=&quot;
+if /i &quot;%~1&quot;==&quot;long&quot; (
+  set &quot;PICK=2&quot;
+  set &quot;CTX=524288&quot;
+) else if not &quot;%~1&quot;==&quot;&quot; (
+  echo Usage: run.bat [long]
+  echo For any other setup, run qwen4.bat.
+  exit /b 1
+)
+
+rem  seppia needs ~15 GB of available RAM to pin its 10.73 GiB n-gram table, and
+rem  ~3 GB more for parking. A fixed parking size that cannot be allocated stops
+rem  seppia from starting, so it is added only when the RAM is there.
+set &quot;AVAIL=&quot;
+for /f %%M in (&#x27;powershell -NoProfile -Command &quot;[int]((Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory/1024)&quot; 2^&gt;nul&#x27;) do set &quot;AVAIL=%%M&quot;
+set &quot;QWEN4_EXTRA=&quot;
+if not defined AVAIL (
+  echo Could not read the available RAM: starting without parking.
+  goto start
+)
+if %AVAIL% GEQ 17500 (
+  set &quot;QWEN4_EXTRA=--kv-host-budget 3gb&quot;
+  echo %AVAIL% MB of RAM available: parking on ^(3 GB^).
+  goto start
+)
+echo Only %AVAIL% MB of RAM available: starting without parking ^(it needs about 17,500^).
+if %AVAIL% LSS 15500 (
+  echo WARNING: seppia needs about 15,000 MB available to pin its n-gram table. Without the
+  echo pin it runs at a third of the speed. Close some programs, or check the log for
+  echo &quot;PLE io=ram&quot; once it has loaded.
+)
+ :start
+call &quot;%~dp0qwen4.bat&quot; %CTX% %PICK%</pre>
+  </details>
+
+  <h3 id="s04-pi">pi set-up</h3>
+  <p>pi 1.9.1 reads custom servers from <code>%USERPROFILE%\.pi\agent\models.json</code>. The entry below is the one used here. A second provider, <code>qwen4-long</code>, is identical except for its display names and <code>"contextWindow": 524288</code>, for use with <code>run.bat long</code>.</p>
+  <pre>"qwen4": {
+  "baseUrl": "http://127.0.0.1:1234/v1", "api": "openai-completions", "apiKey": "dummy",
+  "compat": { "supportsDeveloperRole": false, <span class="f">"supportsReasoningEffort": true</span> },
+  "models": [{
+    "id": "qwen4-35b-a3b", "reasoning": true, "input": ["text", "image"],
+    <span class="f">"contextWindow": 262144</span>, "maxTokens": 65536,
+    "thinkingLevelMap": { "off": "off", "minimal": null, "low": "low",
+                          "medium": null, "high": "high", "xhigh": "xhigh" },   <span class="c">// the four levels the template knows</span>
+    "samplingParamsByThinkingLevel": {
+      "off": { "temperature": 0.7, "top_p": 0.8, "presence_penalty": 1.5 } }    <span class="c">// Qwen's advice without thinking</span>
+  }]
+}</pre>
+  <p>And in <code>settings.json</code>, to make it pi's default at the model's own default thinking level:</p>
+  <pre>"defaultProvider": "qwen4",
+"defaultModel": "qwen4-35b-a3b",
+"modelThinkingLevels": { "qwen4/qwen4-35b-a3b": "high", "qwen4-long/qwen4-35b-a3b": "high" }</pre>
+  <p>Tested on 2026-12-12 with pi in headless mode. Against pick 1 as it then was (DFlash2 alone), every thinking level answered, tool calls read files correctly, an image was described correctly, and a follow-up reused the cache (<code>reuse=extend</code>). Then through <code>run.bat</code> with plain <code>pi</code> and the defaults above: two sessions in two folders read a file each, and going back to the first one restored it from parking (<code>reuse=parked reused=6280</code>, first token in 0.08&nbsp;s) <span class="chip m">meas</span>.</p>
+</section>
+
+
+<section id="s05">
+  <div class="chapbar">
+  <p class="fno">05</p>
+  <h2>The Windows fix: why seppia first ran at a third of its speed</h2>
+  </div>
+
+  <p>The first seppia start on this PC decoded at <span class="num">130.7</span>&nbsp;t/s with a 1.8&nbsp;s follow-up TTFT. After the fix below, the same benchmark ran at <span class="num">440.5</span>&nbsp;t/s with 0.16&nbsp;s <span class="chip m">meas</span>. Nothing about the card or the model changed.</p>
+
+  <div class="callout warn">
+    <span class="tag">Check this after every seppia start</span>
+    <p><b>The log must say <code>qwen4: PLE io=ram (UVA pinned 10.73 GiB, zero-copy GPU gather)</code>.</b> If it says <code>PLE UVA pin skipped (...)</code>, seppia is reading the n-gram table from the SSD, tree verification is off, and prefill is about 12 times slower. Close memory-hungry programs and start again.</p>
+  </div>
+
+  <h3 id="s05-why">What happened</h3>
+  <p>seppia pins the table only if free RAM covers the table plus about 4&nbsp;GiB, and free <i>commit</i> covers it twice over: stock seppia commits the 10.73&nbsp;GiB buffer and then checks again, so it needs about 25&nbsp;GiB of free commit. On Windows the graphics driver (WDDM) charges every video-memory allocation to commit: seppia's 19.9&nbsp;GB on the card showed up as 21.5&nbsp;GB of committed memory. With the page file at its start-up size of 4.8&nbsp;GB, free commit read <span class="num">727.6</span>&nbsp;MiB once the model was on the card, while 17&nbsp;GB of RAM sat free <span class="chip m">meas</span>. So seppia skipped the pin.</p>
+  <p>The commit was available all along. A system-managed page file grows on demand, up to 96&nbsp;GiB on this PC, but seppia counted only its current size.</p>
+
+  <h3 id="s05-fix">The fix</h3>
+  <p>A small local patch to seppia's <code>src/core/os/mem.cpp</code> adds each page file's room to grow, capped by the free space on its drive, to the free-commit figure. It reads the limits with <code>NtQuerySystemInformation</code> (class 144). With it the pin succeeds, the page file grows to about 24&nbsp;GB while seppia runs, and Windows shrinks it again later, though not at once: it was still 9.7&nbsp;GiB a few minutes after the server stopped, against 4.75&nbsp;GiB at boot. If the query fails, or the page file has a fixed size, the patch adds nothing and seppia behaves as before.</p>
+  <p><b>Without the patch</b>, the alternative is a fixed page file of at least about 35&nbsp;GB (40,960&nbsp;MB initial is a safe choice), set in System Properties with admin rights and a reboot. A second local patch moves one <code>constexpr</code> line that Visual Studio 2022 rejects, so seppia at commit <code>65f7881</code> compiles on Windows at all. Since then, upstream seppia builds with Visual Studio without that fix (from commit <code>15e2794</code>), and the page-file patch has been offered upstream as <a href="https://github.com/sfumato-ai/seppia/pull/148">pull request #148</a>.</p>
+  <p><b>RAM still has to be free.</b> The pin needs about 14.7&nbsp;GiB available when seppia starts. Here 17&ndash;26&nbsp;GB was available before a start, and about 11.5&ndash;13.5&nbsp;GB while running (about 10.4&nbsp;GB with 3&nbsp;GB of parking) <span class="chip m">meas</span>.</p>
+</section>
+
+<section id="s06">
+  <div class="chapbar">
+  <p class="fno">06</p>
+  <h2>Speed: seppia against llama.cpp</h2>
+  </div>
+
+  <p><strong>seppia with DFlash2 decoded about three times as fast as the best llama.cpp setup.</strong> Both engines ran the same files, on the same card, through the same benchmark: seppia's <code>benchmark/bench.py</code> (llm-serving-bench v3.3, the suite behind seppia's README tables). It ran at temperature 0, text only, one request at a time.</p>
+
+  <figure>
+    <svg viewBox="0 0 640 274" role="img" aria-label="Bar chart of decode speed at temperature 0, short sets plus code: seppia · DFlash2 440.5 tokens per second (agent sessions 368.8); seppia · MTP 354.0 tokens per second (agent sessions 332.5); seppia · none 185.8 tokens per second (agent sessions 180.6); llama.cpp · MTP 148.8 tokens per second (agent sessions 133.8); llama.cpp · DFlash2 ×7 129.6 tokens per second (agent sessions 111.6); llama.cpp · none 113.0 tokens per second (agent sessions 108.1). Measured 2026-12-12.">
+      <text class="dlabel" x="16" y="16">decode t/s, short sets + code, temperature 0 &mdash; higher is better</text>
+      <g stroke="var(--line)" stroke-width="1">
+        <line x1="170" y1="26" x2="170" y2="226"/>
+        <line x1="256" y1="26" x2="256" y2="226"/>
+        <line x1="342" y1="26" x2="342" y2="226"/>
+        <line x1="428" y1="26" x2="428" y2="226"/>
+        <line x1="514" y1="26" x2="514" y2="226"/>
+        <line x1="600" y1="26" x2="600" y2="226"/>
+      </g>
+      <text class="axis-t" x="162" y="45" text-anchor="end">seppia · DFlash2</text>
+      <rect x="170" y="30" width="379" height="22" rx="3" fill="var(--accent)"/>
+      <text class="dlabel" x="555" y="45">440.5</text>
+      <text class="axis-t" x="162" y="79" text-anchor="end">seppia · MTP</text>
+      <rect x="170" y="64" width="304" height="22" rx="3" fill="var(--accent)"/>
+      <text class="dlabel" x="480" y="79">354.0</text>
+      <text class="axis-t" x="162" y="113" text-anchor="end">seppia · none</text>
+      <rect x="170" y="98" width="160" height="22" rx="3" fill="var(--accent)"/>
+      <text class="dlabel" x="336" y="113">185.8</text>
+      <text class="axis-t" x="162" y="147" text-anchor="end">llama.cpp · MTP</text>
+      <rect x="170" y="132" width="128" height="22" rx="3" fill="var(--muted)"/>
+      <text class="dlabel" x="304" y="147">148.8</text>
+      <text class="axis-t" x="162" y="181" text-anchor="end">llama.cpp · DFlash2 ×7</text>
+      <rect x="170" y="166" width="111" height="22" rx="3" fill="var(--muted)"/>
+      <text class="dlabel" x="287" y="181">129.6</text>
+      <text class="axis-t" x="162" y="215" text-anchor="end">llama.cpp · none</text>
+      <rect x="170" y="200" width="97" height="22" rx="3" fill="var(--muted)"/>
+      <text class="dlabel" x="273" y="215">113.0</text>
+      <text class="axis-t" x="170" y="242" text-anchor="middle">0</text>
+      <text class="axis-t" x="256" y="242" text-anchor="middle">100</text>
+      <text class="axis-t" x="342" y="242" text-anchor="middle">200</text>
+      <text class="axis-t" x="428" y="242" text-anchor="middle">300</text>
+      <text class="axis-t" x="514" y="242" text-anchor="middle">400</text>
+      <text class="axis-t" x="600" y="242" text-anchor="middle">500</text>
+      <text class="axis-t" x="16" y="262">2026-12-12 · RTX 3090 · same GGUF files · llm-serving-bench v3.3 · one run per bar</text>
+    </svg>
+    <figcaption><b>seppia's slowest setup, with no drafter, beat llama.cpp's fastest.</b> Agent-session speeds are in <a href="#s04-menu">&sect;04</a>. Vision off, one request at a time. <span class="chip m">measured</span></figcaption>
+  </figure>
+
+  <ul>
+    <li><b>Same drafter, DFlash2:</b> seppia <span class="num">440.5</span>; llama.cpp <span class="num">129.6</span>&nbsp;t/s with 7 drafts per round (the bar above) and 146.6 with 3 (pick 5). That is 3.0&ndash;3.4&times; on the short sets and 2.8&ndash;3.3&times; on agent sessions <span class="chip d">der</span>. The engines alone differ 1.6&times; (no drafter, below); seppia also gets more from the drafter, partly because llama.cpp feeds it a different input from the one it was trained on (<a href="#s09-llama">&sect;09</a>).</li>
+    <li><b>Similar drafter, MTP</b> (seppia's adds suffix copying): 354.0 against 148.8, so 2.4&times; (2.5&times; on agent sessions) <span class="chip d">der</span>. MTP was llama.cpp's fastest drafter.</li>
+    <li><b>No drafter:</b> 185.8 against 113.0, so 1.6&times; (1.7&times;) <span class="chip d">der</span>. This is the engines alone.</li>
+    <li><b>Reading prompts:</b> seppia read 6,450&ndash;7,430&nbsp;t/s with fp8 KV, against llama.cpp's 3,050&ndash;3,610 with no drafter and 1,310&ndash;2,770 with one, at 4K to 224K tokens (MTP's 224K collapse aside) <span class="chip m">meas</span>.</li>
+    <li><b>Against seppia's own README</b> (an RTX&nbsp;3090 at 300&nbsp;W): this PC decoded faster on every row of the README's per-task table, 440.5 against 359.2 and 368.8 against 292.3 for agent sessions <span class="chip">cited</span>. The one exception was seal2 after the 224K window: 275.1 against 332.9. The README's tables were measured on 2026-12-07, before a 2026-12-11 change that added faster 8-bit kernels (s8tc) and a new tree search (Lattice-DDTree), and its card ran at 300&nbsp;W against 350&nbsp;W here. Prompt reading was 6&ndash;10% below the README's at 4K, and within 4% at 32K and 224K.</li>
+  </ul>
+
+  <h3 id="s06-long">Long prompts</h3>
+  <p>The same benchmark's long-context windows: a prompt of about the window's size (2,055, 29,380 and 242,523 tokens) is read, then a short answer is written. Each cell is reading speed / writing speed in t/s; the 224K window is a single run <span class="chip u">n=1</span>.</p>
+  <div class="tablebox">
+  <table>
+    <tr><th>Setup</th><th>4K prompt<br><span class="hint">read / write t/s</span></th><th>32K prompt</th><th>224K prompt<br><span class="hint">242,523 tokens</span></th><th>Agent follow-up<br><span class="hint">TTFT, median</span></th></tr>
+    <tr class="hl"><td>seppia, DFlash2, fp8</td><td class="n">7,356 / 373.0</td><td class="n">7,067 / 385.5</td><td class="n">6,493 / 398.7</td><td class="n">0.159&nbsp;s</td></tr>
+    <tr><td>seppia, DFlash2, seal2 (524K)</td><td class="n">6,812 / 335.3</td><td class="n">6,768 / 340.7</td><td class="n">5,999 / 275.1</td><td class="n">0.177&nbsp;s</td></tr>
+    <tr><td>seppia, MTP, fp8</td><td class="n">7,101 / 306.9</td><td class="n">6,975 / 320.6</td><td class="n">6,452 / 283.3</td><td class="n">0.157&nbsp;s</td></tr>
+    <tr><td>seppia, no drafter</td><td class="n">7,382 / 180.1</td><td class="n">7,186 / 177.0</td><td class="n">6,615 / 165.2</td><td class="n">0.157&nbsp;s</td></tr>
+    <tr><td>llama.cpp, DFlash2</td><td class="n">2,325 / 101.0</td><td class="n">2,767 / 114.2</td><td class="n">2,423 / 105.7</td><td class="n">0.432&nbsp;s</td></tr>
+    <tr><td>llama.cpp, MTP</td><td class="n">1,515 / 132.6</td><td class="n">1,310 / 115.7</td><td class="n">308 / 22.6</td><td class="n">0.642&nbsp;s</td></tr>
+    <tr><td>llama.cpp, no drafter</td><td class="n">3,138 / 108.5</td><td class="n">3,608 / 106.5</td><td class="n">3,053 / 94.2</td><td class="n">0.35&nbsp;s</td></tr>
+  </table>
+  </div>
+  <p><b>llama.cpp's MTP collapses on long prompts.</b> It read the 242,523-token prompt at 308&nbsp;t/s, 13 minutes before the first token, and then wrote at 22.6, with 24,298 of 24,576&nbsp;MiB of video memory in use. seppia's prompt-reading speed fell by only 12% between 4K and 224K, and with DFlash2 on fp8 its writing speed did not fall at all; with MTP or no drafter it fell about 8%, and with seal2 18% <span class="chip m">meas</span>.</p>
+
+  <h3 id="s06-t1">At temperature 1.0, as pi runs it</h3>
+  <p>Benchmarks run greedy (temperature 0), because that makes the drafter's guesses easiest to accept. pi samples at 1.0 at every thinking level except <code>off</code>. The short sets were run again at 1.0:</p>
+  <div class="tablebox">
+  <table>
+    <tr><th>Setup</th><th>Temperature 0<br><span class="hint">all / agent t/s</span></th><th>Temperature 1.0<br><span class="hint">all / agent t/s</span></th></tr>
+    <tr><td>seppia, DFlash2 alone, fp8</td><td class="n">440.5 / 368.8</td><td class="n"><b>419.9</b> / <b>305.2</b></td></tr>
+    <tr><td>seppia, hybrid (DFlash2 + suffix), fp8 (pick 1)</td><td class="n">440.3 / 361.6</td><td class="n"><b>409.9</b> / <b>305.7</b></td></tr>
+    <tr><td>seppia, DFlash2 alone, seal2 <span class="hint">524K / 1M</span></td><td class="n">421.9 / 300.6</td><td class="n"><b>406.2</b> / <b>293.4</b></td></tr>
+    <tr><td>seppia, hybrid, seal2, 1M (pick 2)</td><td class="n">&mdash;</td><td class="n"><b>411.1</b> / <b>285.6</b></td></tr>
+    <tr><td>seppia, MTP + suffix, fp8 (pick 3)</td><td class="n">354.0 / 332.5</td><td class="n"><b>334.0</b> / <b>298.3</b></td></tr>
+    <tr><td>llama.cpp, DFlash2, 7 drafts <span class="hint">pick 5 uses 3: 146.6 / 130.3 at temp 0</span></td><td class="n">129.6 / 111.6</td><td class="n"><b>124.0</b> / <b>94.4</b></td></tr>
+    <tr><td>seppia, DFlash2 incoai (long-context fine-tune), fp8</td><td class="n">&mdash;</td><td class="n"><b>417.0</b> / <b>310.9</b></td></tr>
+    <tr><td>seppia, hybrid incoai, fp8</td><td class="n">&mdash;</td><td class="n"><b>417.6</b> / <b>313.1</b></td></tr>
+    <tr><td>llama.cpp, MTP (pick 6)</td><td class="n">148.8 / 133.8</td><td class="n"><b>137.8</b> / <b>112.1</b></td></tr>
+  </table>
+  </div>
+  <p><b>The gap holds at temperature 1.0: seppia 3.0&times; llama.cpp's best on the short sets, and 2.7&times; on agent sessions</b> (419.9 against 137.8, and 305.2 against 112.1, DFlash2 alone against llama.cpp with MTP) <span class="chip d">der</span>. The fp8 and llama.cpp setups slowed by 4&ndash;7% on the short sets and 10&ndash;17% on agent sessions, because sampled tokens are harder to guess. seal2 slowed less (4% and 2%), but its two runs used different contexts (524K and 1M). Pick 2 itself (hybrid, seal2, 1M) matched pick 1 on the short sets and was 7% behind on agent sessions (411.1 / 285.6 against 409.9 / 305.7). Its larger cost shows up after long prompts (<a href="#s07-verdict">&sect;07</a>). Measured 2026-12-12, one run each <span class="chip m">meas</span>.</p>
+
+  <h3 id="s06-drafters">Drafters compared</h3>
+  <p><strong>On the benchmark, DFlash2 with or without suffix copying beat MTP, and nothing beat DFlash2 by more than run-to-run noise.</strong> At temperature 0, DFlash2 alone made 440.5 / 368.8&nbsp;t/s (all / agent), hybrid 440.3 / 361.6, and MTP 354.0 / 332.5 <span class="chip m">meas</span>. Hybrid's suffix copying helped on HumanEval code (769.7 against 697.2) and was level or up to 7% behind elsewhere (translation: 457.3 against 489.4). incoai's long-context fine-tune of the DFlash2 drafter made 417.0 / 310.9 at temperature 1.0, against 419.9 / 305.2 for RadixArk's original. On these short prompts that is no difference.</p>
+  <p><strong>Suffix copying makes rewrites about 70% faster, and costs about 10% on new code.</strong> pi's edit tool makes the model write out the exact text it is replacing, which is already in the conversation, and agents often rewrite whole functions they have just read. <code>bench\edit.py</code> imitates that: the model reads six standard-library modules, then, for six functions, rewrites each with type hints added and writes a new utility function next to it.</p>
+  <div class="tablebox">
+  <table>
+    <tr><th>Task, after reading six modules</th><th>DFlash2 alone<br><span class="hint">t/s (accepted per round)</span></th><th>hybrid<br><span class="hint">DFlash2 + suffix</span></th><th>Difference</th><th>hybrid, pi's <code>off</code> sampling<br><span class="hint">temp 0.7, top_p 0.8, presence 1.5</span></th></tr>
+    <tr><td>Rewrite a function it had read, temperature 1.0</td><td class="n">486.8 <span class="hint">(3.97)</span></td><td class="n">819.6 <span class="hint">(19.55)</span></td><td class="n"><b>+68%</b></td><td class="n">752.4 <span class="hint">(6.14)</span></td></tr>
+    <tr><td>Rewrite a function it had read, temperature 0</td><td class="n">490.1 <span class="hint">(4.02)</span></td><td class="n">858.9 <span class="hint">(17.94)</span></td><td class="n"><b>+75%</b></td><td class="n">&mdash;</td></tr>
+    <tr><td>Write a new function, temperature 1.0</td><td class="n">402.9 <span class="hint">(2.9)</span></td><td class="n">358.1 <span class="hint">(2.79)</span></td><td class="n"><b>-11%</b></td><td class="n">363.5 <span class="hint">(2.33)</span></td></tr>
+    <tr><td>Write a new function, temperature 0</td><td class="n">486.7 <span class="hint">(4.01)</span></td><td class="n">448.2 <span class="hint">(12.02)</span></td><td class="n"><b>-8%</b></td><td class="n">&mdash;</td></tr>
+  </table>
+  </div>
+  <p style="font-size:14px">2026-12-12, pick 1 settings (fp8, 262K), after the model had read six standard-library modules (about 23K tokens). Six functions; for each, a rewrite with type hints added and otherwise unchanged, then a new utility function. The temperature-1.0 and <code>off</code> runs gave each sampling its own conversation; in the temperature-0 run each request came first. So no answer could copy an earlier answer to the same request. At temperature 0 both drafters wrote identical text, so only drafting differs; at 1.0 the answers differ. 800&ndash;1,600 generated tokens per cell. MTP plus suffix rewrote at 804.6&nbsp;t/s in an earlier run. <span class="chip m">measured</span> <span class="chip u">n=1</span></p>
+  <p>On rewrites, the suffix drafter found the function in the conversation, and its wide check accepted 18&ndash;20 tokens per round on average, against about 4 for DFlash2 alone. On new code there was little to copy: at temperature 1.0 hybrid accepted no more per round (2.8 against 2.9), its extra suffix checks were mostly wasted, and it wrote 8&ndash;11% slower. The context-fill run with hybrid, which wrote new code into a conversation full of source files, came out 13% below the earlier DFlash2-alone run. That fits, but the two runs were built differently, so treat it as a hint (<a href="#s07">&sect;07</a>).</p>
+  <p><b>So picks 1 and 2 use <code>--drafter hybrid</code></b>, which is also what seppia picks for this model by itself (<a href="#corr-4">C4</a>). By the rates above, hybrid comes out ahead once roughly 17&ndash;27% of what the model writes repeats text already in the conversation <span class="chip d">der</span>: edits, files written back, code quoted from earlier. For long stretches of fresh writing, and probably thinking, DFlash2 alone is about 10% faster. On the benchmark's mixed prompts, agent sessions included, the two were level.</p>
+  <p><b>pi's <code>off</code> level</b> sends a presence penalty, which turns off the wide suffix check: with hybrid it cost 8% on rewrites and nothing on new code (<a href="#s11">&sect;11</a>).</p>
+  <p><b>In llama.cpp</b>, DFlash2 was faster with 3 drafts per round than with the default 7 (the drafter's block of 8 minus its anchor): 146.6 / 130.3 against 129.6 / 111.6 (all / agent) at temperature 0, level with MTP (146.6 / 137.0 with 3 drafts, 148.8 / 133.8 with 2) <span class="chip m">meas</span>. The launcher's pick 5 now uses 3.</p>
+
+  <h3 id="s06-vision">Images</h3>
+  <p>A 1920&times;1080 screenshot and its question came to 2,073 prompt tokens on seppia (2,060 on llama.cpp). seppia streamed the vision encoder to the GPU layer by layer and answered in <span class="num">0.7</span>&nbsp;s. llama.cpp's layers fill the card, so its vision encoder had to stay on the CPU: <span class="num">27.6</span>&nbsp;s for the same image <span class="chip m">meas</span> <span class="chip u">n=1</span>.</p>
+</section>
+
+
+<section id="s07">
+  <div class="chapbar">
+  <p class="fno">07</p>
+  <h2>Speed as the context fills: 262K against 1M</h2>
+  </div>
+
+  <p><strong>Decode speed does not fall as the conversation grows, as long as the KV cache is fp8.</strong> In two fp8 runs at 262,144 tokens and temperature 1.0, code was written at 332&ndash;443&nbsp;t/s with DFlash2 alone and 279&ndash;421 with hybrid, anywhere from 2,691 to 246,749 tokens deep, with no trend. With seal2, speed held to about 260K and then eased off, to <span class="num">248.5</span>&nbsp;t/s at 986,503 tokens <span class="chip m">meas</span>. The model's sparse attention attends to at most 2,048 tokens per step, however long the context; only a small index of the whole context (about 320 bytes per token) is scanned to choose them. That is why depth costs so little.</p>
+
+  <h3 id="s07-how">How it was measured</h3>
+  <p>One script (<code>bench\depth.py</code>) filled a single conversation with real Python source files from the standard library, step by step, the way an agent reads files into its context. A codename was planted at the very start. At each checkpoint it sent the requests pi would send, through the same server settings as the launcher (vision loaded, temperature 1.0):</p>
+  <ul>
+    <li><b>code</b>: two requests at thinking <code>off</code> asking for a short Python function, of up to 400 tokens each;</li>
+    <li><b>recall</b>: "what is the codename?" at temperature 0, scored right or wrong;</li>
+    <li><b>think</b>: at five depths, a request at thinking <code>high</code> (up to 400 tokens, reasoning included). Because the thinking level sits at the top of the prompt, this one re-read the whole conversation, which also measured the full re-read time.</li>
+  </ul>
+  <p>Every request was appended to the conversation, as pi does, so most checkpoints read only their new files; the checkpoint after each thinking request re-read everything, because the thinking level sits in the prompt's first lines. Three runs were made on 2026-12-12: pick 1 (fp8, 262,144) twice, to about 245K tokens, once with DFlash2 alone and once with the hybrid drafter it now uses; and pick 2 (seal2, 1,048,576) to 986,503 tokens. Each "code" figure is two answers, so read it as &plusmn;15%: the drafter's luck varies from answer to answer at temperature 1.0.</p>
+
+  <figure>
+    <svg viewBox="0 0 640 270" role="img" aria-label="Line chart of code-writing decode speed against conversation depth at temperature 1.0. fp8 KV, hybrid drafter (the final setup): 2,691 tokens 421.1 t/s; 16,951 tokens 360.1 t/s; 34,114 tokens 278.6 t/s; 66,670 tokens 334.9 t/s; 98,148 tokens 337.6 t/s; 129,786 tokens 354.3 t/s; 164,212 tokens 345.3 t/s; 197,285 tokens 319.8 t/s; 231,410 tokens 369.5 t/s; 246,749 tokens 305.7 t/s. fp8 KV, DFlash2 alone: 2,691 tokens 341.7 t/s; 16,674 tokens 369.2 t/s; 33,249 tokens 423.4 t/s; 65,596 tokens 373.1 t/s; 100,013 tokens 423.0 t/s; 127,903 tokens 416.2 t/s; 164,567 tokens 407.9 t/s; 195,824 tokens 332.4 t/s; 227,822 tokens 443.3 t/s; 244,962 tokens 398.9 t/s. seal2 KV at 1M context, DFlash2 alone: 2,691 tokens 411.5 t/s; 16,902 tokens 424.4 t/s; 34,083 tokens 326.9 t/s; 66,623 tokens 347.3 t/s; 128,933 tokens 355.5 t/s; 201,084 tokens 328.7 t/s; 258,050 tokens 290.2 t/s; 316,425 tokens 435.0 t/s; 385,753 tokens 297.5 t/s; 485,639 tokens 357.0 t/s; 525,323 tokens 326.3 t/s; 689,205 tokens 329.1 t/s; 759,092 tokens 305.8 t/s; 876,528 tokens 264.6 t/s; 986,503 tokens 248.5 t/s.">
+      <text class="dlabel" x="16" y="16">decode t/s writing code, thinking off, temperature 1.0 &mdash; higher is better</text>
+      <g stroke="var(--line)" stroke-width="1">
+        <line x1="56" y1="220" x2="620" y2="220"/>
+        <line x1="56" y1="182" x2="620" y2="182"/>
+        <line x1="56" y1="144" x2="620" y2="144"/>
+        <line x1="56" y1="106" x2="620" y2="106"/>
+        <line x1="56" y1="68" x2="620" y2="68"/>
+        <line x1="56" y1="30" x2="620" y2="30"/>
+        <line x1="92" y1="30" x2="92" y2="220" stroke-dasharray="2 4"/>
+        <line x1="200" y1="30" x2="200" y2="220" stroke-dasharray="2 4"/>
+        <line x1="298" y1="30" x2="298" y2="220" stroke-dasharray="2 4"/>
+        <line x1="406" y1="30" x2="406" y2="220" stroke-dasharray="2 4"/>
+        <line x1="504" y1="30" x2="504" y2="220" stroke-dasharray="2 4"/>
+        <line x1="611" y1="30" x2="611" y2="220" stroke-dasharray="2 4"/>
+      </g>
+      <text class="axis-t" x="48" y="224" text-anchor="end">0</text>
+      <text class="axis-t" x="48" y="186" text-anchor="end">100</text>
+      <text class="axis-t" x="48" y="148" text-anchor="end">200</text>
+      <text class="axis-t" x="48" y="110" text-anchor="end">300</text>
+      <text class="axis-t" x="48" y="72" text-anchor="end">400</text>
+      <text class="axis-t" x="48" y="34" text-anchor="end">500</text>
+      <text class="axis-t" x="92" y="236" text-anchor="middle">3K</text>
+      <text class="axis-t" x="200" y="236" text-anchor="middle">10K</text>
+      <text class="axis-t" x="298" y="236" text-anchor="middle">30K</text>
+      <text class="axis-t" x="406" y="236" text-anchor="middle">100K</text>
+      <text class="axis-t" x="504" y="236" text-anchor="middle">300K</text>
+      <text class="axis-t" x="611" y="236" text-anchor="middle">1M</text>
+      <polyline points="83,60 247,83 310,114 369,93 404,92 429,85 450,89 466,98 481,80 486,104" fill="none" stroke="var(--accent)" stroke-width="2.5" stroke-linejoin="round"/>
+      <circle cx="83" cy="60" r="4" fill="var(--accent)" stroke="var(--ground)" stroke-width="1.5"/>
+      <circle cx="247" cy="83" r="4" fill="var(--accent)" stroke="var(--ground)" stroke-width="1.5"/>
+      <circle cx="310" cy="114" r="4" fill="var(--accent)" stroke="var(--ground)" stroke-width="1.5"/>
+      <circle cx="369" cy="93" r="4" fill="var(--accent)" stroke="var(--ground)" stroke-width="1.5"/>
+      <circle cx="404" cy="92" r="4" fill="var(--accent)" stroke="var(--ground)" stroke-width="1.5"/>
+      <circle cx="429" cy="85" r="4" fill="var(--accent)" stroke="var(--ground)" stroke-width="1.5"/>
+      <circle cx="450" cy="89" r="4" fill="var(--accent)" stroke="var(--ground)" stroke-width="1.5"/>
+      <circle cx="466" cy="98" r="4" fill="var(--accent)" stroke="var(--ground)" stroke-width="1.5"/>
+      <circle cx="481" cy="80" r="4" fill="var(--accent)" stroke="var(--ground)" stroke-width="1.5"/>
+      <circle cx="486" cy="104" r="4" fill="var(--accent)" stroke="var(--ground)" stroke-width="1.5"/>
+      <polyline points="83,90 246,80 307,59 368,78 406,59 428,62 450,65 466,94 479,52 486,68" fill="none" stroke="var(--c-kv)" stroke-width="2.5" stroke-linejoin="round"/>
+      <circle cx="83" cy="90" r="4" fill="var(--c-kv)" stroke="var(--ground)" stroke-width="1.5"/>
+      <circle cx="246" cy="80" r="4" fill="var(--c-kv)" stroke="var(--ground)" stroke-width="1.5"/>
+      <circle cx="307" cy="59" r="4" fill="var(--c-kv)" stroke="var(--ground)" stroke-width="1.5"/>
+      <circle cx="368" cy="78" r="4" fill="var(--c-kv)" stroke="var(--ground)" stroke-width="1.5"/>
+      <circle cx="406" cy="59" r="4" fill="var(--c-kv)" stroke="var(--ground)" stroke-width="1.5"/>
+      <circle cx="428" cy="62" r="4" fill="var(--c-kv)" stroke="var(--ground)" stroke-width="1.5"/>
+      <circle cx="450" cy="65" r="4" fill="var(--c-kv)" stroke="var(--ground)" stroke-width="1.5"/>
+      <circle cx="466" cy="94" r="4" fill="var(--c-kv)" stroke="var(--ground)" stroke-width="1.5"/>
+      <circle cx="479" cy="52" r="4" fill="var(--c-kv)" stroke="var(--ground)" stroke-width="1.5"/>
+      <circle cx="486" cy="68" r="4" fill="var(--c-kv)" stroke="var(--ground)" stroke-width="1.5"/>
+      <polyline points="83,64 247,59 309,96 369,88 428,85 468,95 490,110 509,55 526,107 547,84 554,96 578,95 587,104 600,119 610,126" fill="none" stroke="var(--muted)" stroke-width="2.5" stroke-linejoin="round" stroke-dasharray="6 4"/>
+      <circle cx="83" cy="64" r="4" fill="var(--muted)" stroke="var(--ground)" stroke-width="1.5"/>
+      <circle cx="247" cy="59" r="4" fill="var(--muted)" stroke="var(--ground)" stroke-width="1.5"/>
+      <circle cx="309" cy="96" r="4" fill="var(--muted)" stroke="var(--ground)" stroke-width="1.5"/>
+      <circle cx="369" cy="88" r="4" fill="var(--muted)" stroke="var(--ground)" stroke-width="1.5"/>
+      <circle cx="428" cy="85" r="4" fill="var(--muted)" stroke="var(--ground)" stroke-width="1.5"/>
+      <circle cx="468" cy="95" r="4" fill="var(--muted)" stroke="var(--ground)" stroke-width="1.5"/>
+      <circle cx="490" cy="110" r="4" fill="var(--muted)" stroke="var(--ground)" stroke-width="1.5"/>
+      <circle cx="509" cy="55" r="4" fill="var(--muted)" stroke="var(--ground)" stroke-width="1.5"/>
+      <circle cx="526" cy="107" r="4" fill="var(--muted)" stroke="var(--ground)" stroke-width="1.5"/>
+      <circle cx="547" cy="84" r="4" fill="var(--muted)" stroke="var(--ground)" stroke-width="1.5"/>
+      <circle cx="554" cy="96" r="4" fill="var(--muted)" stroke="var(--ground)" stroke-width="1.5"/>
+      <circle cx="578" cy="95" r="4" fill="var(--muted)" stroke="var(--ground)" stroke-width="1.5"/>
+      <circle cx="587" cy="104" r="4" fill="var(--muted)" stroke="var(--ground)" stroke-width="1.5"/>
+      <circle cx="600" cy="119" r="4" fill="var(--muted)" stroke="var(--ground)" stroke-width="1.5"/>
+      <circle cx="610" cy="126" r="4" fill="var(--muted)" stroke="var(--ground)" stroke-width="1.5"/>
+      <line x1="80" y1="178" x2="104" y2="178" stroke="var(--accent)" stroke-width="2.5"/>
+      <text class="dlabel" x="110" y="182">fp8 262K, hybrid (pick 1 now)</text>
+      <line x1="80" y1="194" x2="104" y2="194" stroke="var(--c-kv)" stroke-width="2.5"/>
+      <text class="dlabel" x="110" y="198">fp8 262K, DFlash2 alone</text>
+      <line x1="80" y1="210" x2="104" y2="210" stroke="var(--muted)" stroke-width="2.5" stroke-dasharray="6 4"/>
+      <text class="dlabel" x="110" y="214">seal2 1M (pick 2), DFlash2 alone</text>
+      <text class="axis-t" x="620" y="262" text-anchor="end">conversation depth, tokens, log scale · 2 answers per point · 2026-12-12</text>
+    </svg>
+    <figcaption><b>No fall with depth in either fp8 run; a gentle slope with seal2 after about 260K.</b> Each point is the mean of two answers of up to 400 tokens at that depth. At temperature 1.0 the answers differ every time, so neighbouring points can differ by up to 50% (290.2 and 435.0&nbsp;t/s at 258K and 316K with seal2). The two fp8 runs also differ in drafter and in how they were built (the DFlash2 run re-read the conversation at every step): DFlash2 alone averaged 393&nbsp;t/s and hybrid 343 over the ten depths. RTX 3090, seppia 65f7881 + 2 local patches, vision loaded. <span class="chip m">measured</span></figcaption>
+  </figure>
+
+  <h3 id="s07-fp8">fp8 KV, 262,144 context, hybrid drafter (pick 1 as launched now)</h3>
+  <p style="font-size:14px">Requests were appended, as pi does, so "Reading" is the speed of the newly added files. A thinking request changes the first line of the prompt, so it and the request after it re-read everything; the thinking request's full re-read speed is shown as "full". At 2,691 tokens the model answered the codename question with "I'm sorry, but I'm not able to respond to that request.", and its first code answer there was only 16 tokens long. That is a refusal, not a memory failure; every later recall was right. At 16,951 tokens the first code answer was again 16 tokens, produced in a single round (probably the refusal, copied by the suffix drafter), so that row's 360.1 and 9.39 rest on one real answer (353.2&nbsp;t/s, 2.79 per round).</p>
+  <div class="tablebox">
+  <table>
+    <tr><th>Depth, tokens</th><th>Reading t/s</th><th>Code t/s<br><span class="hint">(accepted per round)</span></th><th>Thinking t/s<br><span class="hint">(accepted per round)</span></th><th>Codename</th><th>VRAM MiB</th></tr>
+    <tr><td class="n">2,691</td><td class="n">3,330</td><td class="n">421.1 <span class="hint">(2.76)</span></td><td class="n">&mdash;</td><td><b>refused</b></td><td class="n">20,128</td></tr>
+    <tr><td class="n">16,951</td><td class="n">7,212 <span class="hint">full: 7,279</span></td><td class="n">360.1 <span class="hint">(9.39)</span></td><td class="n">323.4 <span class="hint">(2.05)</span></td><td>right</td><td class="n">20,208</td></tr>
+    <tr><td class="n">34,114</td><td class="n">7,231</td><td class="n">278.6 <span class="hint">(1.87)</span></td><td class="n">&mdash;</td><td>right</td><td class="n">20,368</td></tr>
+    <tr><td class="n">66,670</td><td class="n">6,971 <span class="hint">full: 7,090</span></td><td class="n">334.9 <span class="hint">(2.41)</span></td><td class="n">286.3 <span class="hint">(1.77)</span></td><td>right</td><td class="n">20,708</td></tr>
+    <tr><td class="n">98,148</td><td class="n">6,960</td><td class="n">337.6 <span class="hint">(2.56)</span></td><td class="n">&mdash;</td><td>right</td><td class="n">21,028</td></tr>
+    <tr><td class="n">129,786</td><td class="n">6,450 <span class="hint">full: 6,810</span></td><td class="n">354.3 <span class="hint">(2.62)</span></td><td class="n">307.9 <span class="hint">(2.08)</span></td><td>right</td><td class="n">21,268</td></tr>
+    <tr><td class="n">164,212</td><td class="n">6,690</td><td class="n">345.3 <span class="hint">(2.59)</span></td><td class="n">&mdash;</td><td>right</td><td class="n">21,688</td></tr>
+    <tr><td class="n">197,285</td><td class="n">6,139 <span class="hint">full: 6,605</span></td><td class="n">319.8 <span class="hint">(2.54)</span></td><td class="n">300.6 <span class="hint">(2.03)</span></td><td>right</td><td class="n">22,028</td></tr>
+    <tr><td class="n">231,410</td><td class="n">6,547</td><td class="n">369.5 <span class="hint">(2.94)</span></td><td class="n">&mdash;</td><td>right</td><td class="n">22,348</td></tr>
+    <tr><td class="n">246,749</td><td class="n">5,682 <span class="hint">full: 6,492</span></td><td class="n">305.7 <span class="hint">(2.42)</span></td><td class="n">333.3 <span class="hint">(2.43)</span></td><td>right</td><td class="n">22,510</td></tr>
+  </table>
+  </div>
+  <details class="cmds"><summary>The first fp8 run: DFlash2 alone, every request re-read (tap to expand)</summary>
+  <p style="font-size:14px">An earlier version of the script did not add its questions to the conversation, so the first code request, the recall and the thinking request at each depth re-read everything (the second code request reused a checkpoint), and "Reading" is the full re-read speed (<a href="#corr-3">C3</a>).</p>
+  <div class="tablebox">
+  <table>
+    <tr><th>Depth, tokens</th><th>Reading t/s</th><th>Code t/s<br><span class="hint">(accepted per round)</span></th><th>Thinking t/s<br><span class="hint">(accepted per round)</span></th><th>Codename</th><th>VRAM MiB</th></tr>
+    <tr><td class="n">2,691</td><td class="n">2,977</td><td class="n">341.7 <span class="hint">(2.63)</span></td><td class="n">345.2 <span class="hint">(2.26)</span></td><td>right</td><td class="n">20,107</td></tr>
+    <tr><td class="n">16,674</td><td class="n">7,265</td><td class="n">369.2 <span class="hint">(2.47)</span></td><td class="n">351.8 <span class="hint">(2.31)</span></td><td>right</td><td class="n">20,187</td></tr>
+    <tr><td class="n">33,249</td><td class="n">7,183</td><td class="n">423.4 <span class="hint">(3.05)</span></td><td class="n">375.2 <span class="hint">(2.56)</span></td><td>right</td><td class="n">20,347</td></tr>
+    <tr><td class="n">65,596</td><td class="n">7,062</td><td class="n">373.1 <span class="hint">(2.6)</span></td><td class="n">321.8 <span class="hint">(2.08)</span></td><td>right</td><td class="n">20,688</td></tr>
+    <tr><td class="n">100,013</td><td class="n">6,922</td><td class="n">423.0 <span class="hint">(3.17)</span></td><td class="n">348.1 <span class="hint">(2.4)</span></td><td>right</td><td class="n">21,008</td></tr>
+    <tr><td class="n">127,903</td><td class="n">6,770</td><td class="n">416.2 <span class="hint">(3.12)</span></td><td class="n">373.6 <span class="hint">(2.7)</span></td><td>right</td><td class="n">21,248</td></tr>
+    <tr><td class="n">164,567</td><td class="n">6,695</td><td class="n">407.9 <span class="hint">(2.97)</span></td><td class="n">383.3 <span class="hint">(2.76)</span></td><td>right</td><td class="n">21,668</td></tr>
+    <tr><td class="n">195,824</td><td class="n">6,638</td><td class="n">332.4 <span class="hint">(2.33)</span></td><td class="n">406.0 <span class="hint">(2.96)</span></td><td>right</td><td class="n">21,908</td></tr>
+    <tr><td class="n">227,822</td><td class="n">6,562</td><td class="n">443.3 <span class="hint">(3.3)</span></td><td class="n">332.5 <span class="hint">(2.29)</span></td><td>right</td><td class="n">22,248</td></tr>
+    <tr><td class="n">244,962</td><td class="n">6,516</td><td class="n">398.9 <span class="hint">(3.0)</span></td><td class="n">343.7 <span class="hint">(2.43)</span></td><td>right</td><td class="n">22,408</td></tr>
+  </table>
+  </div>
+  </details>
+  <h3 id="s07-seal2">seal2 KV, 1,048,576 context (pick 2), DFlash2 alone</h3>
+  <div class="tablebox">
+  <table>
+    <tr><th>Depth, tokens</th><th>Reading t/s</th><th>Code t/s<br><span class="hint">(accepted per round)</span></th><th>Thinking t/s<br><span class="hint">(accepted per round)</span></th><th>Codename</th><th>VRAM MiB</th></tr>
+    <tr><td class="n">2,691</td><td class="n">3,107</td><td class="n">411.5 <span class="hint">(3.24)</span></td><td class="n">&mdash;</td><td>right</td><td class="n">20,162</td></tr>
+    <tr><td class="n">16,902</td><td class="n">7,044 <span class="hint">full: 7,150</span></td><td class="n">424.4 <span class="hint">(3.31)</span></td><td class="n">292.0 <span class="hint">(1.68)</span></td><td>right</td><td class="n">20,232</td></tr>
+    <tr><td class="n">34,083</td><td class="n">6,949</td><td class="n">326.9 <span class="hint">(2.21)</span></td><td class="n">&mdash;</td><td>right</td><td class="n">20,272</td></tr>
+    <tr><td class="n">66,623</td><td class="n">6,494</td><td class="n">347.3 <span class="hint">(2.39)</span></td><td class="n">&mdash;</td><td>right</td><td class="n">20,392</td></tr>
+    <tr><td class="n">128,933</td><td class="n">6,120 <span class="hint">full: 6,401</span></td><td class="n">355.5 <span class="hint">(2.62)</span></td><td class="n">260.4 <span class="hint">(1.56)</span></td><td>right</td><td class="n">20,572</td></tr>
+    <tr><td class="n">201,084</td><td class="n">6,171</td><td class="n">328.7 <span class="hint">(2.46)</span></td><td class="n">&mdash;</td><td>right</td><td class="n">20,832</td></tr>
+    <tr><td class="n">258,050</td><td class="n">5,403 <span class="hint">full: 6,005</span></td><td class="n">290.2 <span class="hint">(2.06)</span></td><td class="n">288.6 <span class="hint">(1.95)</span></td><td>right</td><td class="n">20,978</td></tr>
+    <tr><td class="n">316,425</td><td class="n">5,868</td><td class="n">435.0 <span class="hint">(3.83)</span></td><td class="n">&mdash;</td><td>right</td><td class="n">21,184</td></tr>
+    <tr><td class="n">385,753</td><td class="n">4,836</td><td class="n">297.5 <span class="hint">(2.42)</span></td><td class="n">&mdash;</td><td>right</td><td class="n">21,424</td></tr>
+    <tr><td class="n">485,639</td><td class="n">4,647</td><td class="n">357.0 <span class="hint">(3.17)</span></td><td class="n">&mdash;</td><td>right</td><td class="n">21,744</td></tr>
+    <tr><td class="n">525,323</td><td class="n">4,235 <span class="hint">full: 5,466</span></td><td class="n">326.3 <span class="hint">(2.64)</span></td><td class="n">226.3 <span class="hint">(1.56)</span></td><td>right</td><td class="n">21,904</td></tr>
+    <tr><td class="n">689,205</td><td class="n">5,163</td><td class="n">329.1 <span class="hint">(2.91)</span></td><td class="n">&mdash;</td><td>right</td><td class="n">22,424</td></tr>
+    <tr><td class="n">759,092</td><td class="n">3,416</td><td class="n">305.8 <span class="hint">(2.71)</span></td><td class="n">&mdash;</td><td>right</td><td class="n">22,644</td></tr>
+    <tr><td class="n">876,528</td><td class="n">3,860</td><td class="n">264.6 <span class="hint">(2.41)</span></td><td class="n">&mdash;</td><td>right</td><td class="n">23,044</td></tr>
+    <tr><td class="n">986,503</td><td class="n">3,019 <span class="hint">full: 4,656</span></td><td class="n">248.5 <span class="hint">(2.28)</span></td><td class="n">197.9 <span class="hint">(1.61)</span></td><td>right</td><td class="n">23,404</td></tr>
+  </table>
+  </div>
+  <p style="font-size:14px">As above, the request after each thinking request re-read everything: at 34,083, 201,084, 316,425 and 689,205 tokens "Reading" is that full re-read (689,205 tokens took 133.5&nbsp;s).</p>
+  <p style="font-size:14px">2026-12-12, temperature 1.0, vision loaded. Codename = a string planted in the first message, asked for at temperature 0. VRAM includes the Windows desktop. <span class="chip m">measured</span></p>
+
+  <h3 id="s07-reread">What a full re-read costs</h3>
+  <p>The figure that grows with depth is the time to read the whole conversation from scratch. That happens after a thinking-level change, after switching conversations without parking (<a href="#s08">&sect;08</a>), and when the server restarts.</p>
+
+  <figure>
+    <svg viewBox="0 0 640 270" role="img" aria-label="Line chart of the time to re-read the whole conversation against its length. fp8: 16,674 tokens 2.3 s; 33,249 tokens 4.6 s; 65,596 tokens 9.3 s; 100,013 tokens 14.4 s; 127,903 tokens 18.9 s; 164,567 tokens 24.6 s; 195,824 tokens 29.5 s; 227,822 tokens 34.7 s; 244,962 tokens 37.6 s. seal2: 16,902 tokens 2.4 s; 128,933 tokens 20.2 s; 258,050 tokens 43.0 s; 525,323 tokens 96.2 s; 986,503 tokens 212.0 s.">
+      <text class="dlabel" x="16" y="16">seconds to read the whole conversation again &mdash; lower is better</text>
+      <g stroke="var(--line)" stroke-width="1">
+        <line x1="56" y1="220" x2="620" y2="220"/>
+        <line x1="56" y1="172" x2="620" y2="172"/>
+        <line x1="56" y1="125" x2="620" y2="125"/>
+        <line x1="56" y1="78" x2="620" y2="78"/>
+        <line x1="56" y1="30" x2="620" y2="30"/>
+      </g>
+      <text class="axis-t" x="48" y="224" text-anchor="end">0 s</text>
+      <text class="axis-t" x="48" y="176" text-anchor="end">60 s</text>
+      <text class="axis-t" x="48" y="129" text-anchor="end">120 s</text>
+      <text class="axis-t" x="48" y="82" text-anchor="end">180 s</text>
+      <text class="axis-t" x="48" y="34" text-anchor="end">240 s</text>
+      <text class="axis-t" x="56" y="236" text-anchor="start">0</text>
+      <text class="axis-t" x="197" y="236" text-anchor="middle">250K</text>
+      <text class="axis-t" x="338" y="236" text-anchor="middle">500K</text>
+      <text class="axis-t" x="479" y="236" text-anchor="middle">750K</text>
+      <text class="axis-t" x="620" y="236" text-anchor="end">1M</text>
+      <polyline points="65,218 75,216 93,213 112,209 128,205 149,201 166,197 184,193 194,190" fill="none" stroke="var(--accent)" stroke-width="2.5" stroke-linejoin="round"/>
+      <circle cx="65" cy="218" r="4" fill="var(--accent)" stroke="var(--ground)" stroke-width="1.5"/>
+      <circle cx="75" cy="216" r="4" fill="var(--accent)" stroke="var(--ground)" stroke-width="1.5"/>
+      <circle cx="93" cy="213" r="4" fill="var(--accent)" stroke="var(--ground)" stroke-width="1.5"/>
+      <circle cx="112" cy="209" r="4" fill="var(--accent)" stroke="var(--ground)" stroke-width="1.5"/>
+      <circle cx="128" cy="205" r="4" fill="var(--accent)" stroke="var(--ground)" stroke-width="1.5"/>
+      <circle cx="149" cy="201" r="4" fill="var(--accent)" stroke="var(--ground)" stroke-width="1.5"/>
+      <circle cx="166" cy="197" r="4" fill="var(--accent)" stroke="var(--ground)" stroke-width="1.5"/>
+      <circle cx="184" cy="193" r="4" fill="var(--accent)" stroke="var(--ground)" stroke-width="1.5"/>
+      <circle cx="194" cy="190" r="4" fill="var(--accent)" stroke="var(--ground)" stroke-width="1.5"/>
+      <text class="dlabel" x="130" y="150" style="fill:var(--accent)">fp8</text>
+      <polyline points="66,218 129,204 202,186 352,144 612,52" fill="none" stroke="var(--muted)" stroke-width="2.5" stroke-linejoin="round" stroke-dasharray="6 4"/>
+      <circle cx="66" cy="218" r="4" fill="var(--muted)" stroke="var(--ground)" stroke-width="1.5"/>
+      <circle cx="129" cy="204" r="4" fill="var(--muted)" stroke="var(--ground)" stroke-width="1.5"/>
+      <circle cx="202" cy="186" r="4" fill="var(--muted)" stroke="var(--ground)" stroke-width="1.5"/>
+      <circle cx="352" cy="144" r="4" fill="var(--muted)" stroke="var(--ground)" stroke-width="1.5"/>
+      <circle cx="612" cy="52" r="4" fill="var(--muted)" stroke="var(--ground)" stroke-width="1.5"/>
+      <text class="dlabel" x="540" y="60" style="fill:var(--muted)">seal2</text>
+      <text class="axis-t" x="620" y="262" text-anchor="end">conversation depth (tokens) · 2026-12-12</text>
+    </svg>
+    <figcaption><b>A full re-read grows a little faster than the conversation.</b> fp8: 2.3&nbsp;s at 17K, 18.9&nbsp;s at 128K, 37.6&nbsp;s at 245K. seal2: 20.2&nbsp;s at 129K, 43.0&nbsp;s at 258K, 96.2&nbsp;s at 525K, 212.0&nbsp;s at 987K. Reading speed falls from about 7,200 to 6,500&nbsp;t/s over fp8's range, and to 4,660&nbsp;t/s at 987K with seal2. <span class="chip m">measured</span> <span class="chip d">derived</span> (seconds = tokens / speed)</figcaption>
+  </figure>
+
+  <div class="callout" id="s07-verdict">
+    <span class="tag">Verdict: the context size for pi</span>
+    <p><b>Use 262,144 tokens with fp8 for daily work, and 524,288 with seal2 only for sessions that need it.</b> seal2 cannot use tree verification. In the cleanest comparison, the benchmark's long windows at temperature 0, it decoded <span class="num">10</span>%, <span class="num">12</span>% and <span class="num">31</span>% slower than fp8 after the benchmark's 4K, 32K and 224K windows (prompts of 2,055, 29,380 and 242,523 tokens; the last is one run each), and 18% slower in its agent sessions <span class="chip d">der</span> (<a href="#s06-long">&sect;06</a>). As pi runs it (hybrid, temperature 1.0) it was level on the short sets and 7% slower in agent sessions. In the context-fill runs above, with DFlash2 alone in both, it thought 16&ndash;30% slower at matching depths; its code-writing difference was smaller than the runs' noise. Past 262K its prompt reading slows too, and every full re-read costs more: <span class="num">43</span>&nbsp;s at 258K, <span class="num">96</span>&nbsp;s at 525K, <span class="num">212</span>&nbsp;s at 987K <span class="chip m">meas</span>.</p>
+    <p>fp8 cannot reach 524K on this card. Its cache takes about 10&nbsp;KB per token, and 22,408 of the card's 24,576&nbsp;MiB were in use at 245K tokens, so 524K would need about 25,200&nbsp;MiB <span class="chip d">der</span>. Something near 400K might fit; it was not tried. pi compacts a session (summarises it and starts again from the summary) before it reaches the window, so 262K bounds a session's working memory, not its length.</p>
+  </div>
+</section>
+
+<section id="s08">
+  <div class="chapbar">
+  <p class="fno">08</p>
+  <h2>Two conversations at once: sub-agents, parking and <code>--parallel</code></h2>
+  </div>
+
+  <p><strong>seppia runs one request at a time and keeps one conversation on the card.</strong> A second request waits in a queue. When a different conversation arrives, such as a sub-agent, a second pi window, or the chat page, seppia drops the current cache and reads the new conversation from the start. Going back costs a full re-read of the first one.</p>
+  <p><strong>Parking fixes that.</strong> With <code>--kv-host-budget 3gb</code> seppia sets aside 3&nbsp;GB of pinned RAM. On a switch it copies the outgoing conversation's cache there, and copies it back when that conversation returns. The test below alternated two conversations, A (89K tokens) and B (25K tokens), the way a main agent and a sub-agent take turns <span class="chip m">meas</span> <span class="chip u">n=1</span>:</p>
+
+  <div class="tablebox">
+  <table>
+    <tr><th>Turn</th><th>Prompt tokens</th><th>no parking<br><span class="hint">time to first token · decode</span></th><th>RAM parking, 3 GB<br><span class="hint">time to first token · decode</span></th><th>SSD parking<br><span class="hint">time to first token · decode</span></th></tr>
+    <tr><td>A1</td><td class="n">89,271</td><td class="n">13.03&nbsp;s · 276&nbsp;t/s</td><td class="n">13.45&nbsp;s · 300&nbsp;t/s</td><td class="n">12.76&nbsp;s · 49&nbsp;t/s</td></tr>
+    <tr><td>B1</td><td class="n">24,852</td><td class="n">3.47&nbsp;s · 410&nbsp;t/s</td><td class="n">3.46&nbsp;s · 375&nbsp;t/s</td><td class="n">3.45&nbsp;s · 124&nbsp;t/s</td></tr>
+    <tr><td>A2</td><td class="n">89,434</td><td class="n">12.78&nbsp;s · 453&nbsp;t/s</td><td class="n"><b>0.14&nbsp;s</b> · 272&nbsp;t/s</td><td class="n"><b>0.75&nbsp;s</b> · 49&nbsp;t/s</td></tr>
+    <tr><td>B2</td><td class="n">24,998</td><td class="n">3.50&nbsp;s · 438&nbsp;t/s</td><td class="n"><b>0.09&nbsp;s</b> · 388&nbsp;t/s</td><td class="n"><b>0.30&nbsp;s</b> · 119&nbsp;t/s</td></tr>
+    <tr><td>A3</td><td class="n">89,589</td><td class="n">12.85&nbsp;s · 386&nbsp;t/s</td><td class="n"><b>0.14&nbsp;s</b> · 296&nbsp;t/s</td><td class="n"><b>0.74&nbsp;s</b> · 48&nbsp;t/s</td></tr>
+  </table>
+  </div>
+  <p style="font-size:14px">2026-12-12, pick 1's settings at the time (fp8, 262K, DFlash2 alone; pick 1 now uses hybrid), temperature 1.0, answers of up to 120 tokens. Bold = restored from parking. Decode speed for 120 tokens is noisy; the SSD column's is low on every turn. <span class="chip m">measured</span> <span class="chip u">n=1</span></p>
+
+  <ul>
+    <li><b>RAM parking:</b> each return started in 0.09&ndash;0.14&nbsp;s instead of 3.5&ndash;13&nbsp;s. On a single conversation it cost nothing measurable: 438.7 / 363.8&nbsp;t/s on the benchmark against 440.5 / 368.8 without it <span class="chip m">meas</span>. A 262K-token conversation parks in about 2.9&nbsp;GB (10.6&nbsp;KB per token plus 76&nbsp;MB, from the sizes of the parked files <span class="chip d">der</span>), so 3&nbsp;GB holds one full-size pi session, or a main session and its sub-agents up to about 290K tokens together. Past that, parking evicts the least recently used conversation, which may be the main one. It costs 3&nbsp;GB of RAM for as long as the server runs: about 10.4&nbsp;GB stayed free instead of 13.5. If seppia cannot get the RAM, it refuses to start, so <code>run.bat</code> asks for parking only when at least 17,500&nbsp;MB is available.</li>
+    <li><b>SSD parking</b> (<code>--kv-disk</code>): returns took 0.30&ndash;0.75&nbsp;s, but seppia wrote each conversation's whole cache to disk (about 1&nbsp;GB for the 89K one) during <em>every</em> answer, starting at its first token. Decoding slowed to <span class="num">48&ndash;49</span>&nbsp;t/s on the 89K conversation and about 120 on the 25K one: a sixth to a ninth, and under a third, of the speed without parking, from the first request on. Not usable for agent work in seppia v0.6.4.</li>
+    <li><b>seppia's automatic parking</b> is on by default, but on this PC it switched itself off (<code>tier_host_disabled</code> in the log). Its automatic size fills seppia's pin limit, half the RAM (<code>src/tier/make.cpp</code> <span class="chip d">der</span>), but Windows pinned at most 47.4% of RAM here <span class="chip m">meas</span>, so the pin fails. Reported upstream as <a href="https://github.com/sfumato-ai/seppia/issues/149">issue #149</a>.</li>
+  </ul>
+
+  <h3 id="s08-parallel">llama.cpp's <code>--parallel</code>, compared</h3>
+  <p>llama.cpp's <code>--parallel 2</code> gives two "slots" that generate at the same time. Given explicitly, it splits <code>-c</code> between them: 131,072 tokens each at <code>-c 262144</code>. Adding <code>--kv-unified</code> (<code>-kvu</code>) lets the two share one 262K pool; it is on by default only when the slot count is left on auto. It also keeps recent prompt caches in RAM (<code>--cache-ram</code>). So llama.cpp can keep a main agent and a sub-agent both warm and run them side by side, but they split the context (or share it, with <code>-kvu</code>) and the card's speed. It was not measured here. Its single-conversation decode is about a third of seppia's (<a href="#s06">&sect;06</a>).</p>
+  <p><b>For pi, seppia with parking gets the part that matters.</b> pi 1.9.1 has no built-in sub-agents. With a sub-agent extension, the main agent usually waits for the sub-agent's answer, so the two do not need to run at the same time: they need to not lose their caches. Parking does that in a tenth of a second. The example extension's parallel mode (up to 4 sub-agents at once) is the exception: seppia then queues the requests, serves them one at a time and parks each conversation between turns.</p>
+</section>
+
+<section id="s09">
+  <div class="chapbar">
+  <p class="fno">09</p>
+  <h2>Drafters: MTP, DFlash2, suffix, and what llama.cpp supports</h2>
+  </div>
+
+  <p><strong>There are two kinds of neural drafter for this model, not three.</strong> No DFlash version 1 drafter exists for Qwen4: every Qwen4 DFlash drafter on Hugging Face is a DFlash2, and seppia accepts only DFlash2 checkpoints. On top of the two, seppia has a drafter that needs no model at all.</p>
+
+  <div class="tablebox">
+  <table class="wide-table" style="min-width:760px">
+    <colgroup><col style="width:14%"><col style="width:30%"><col style="width:28%"><col style="width:28%"></colgroup>
+    <tr><th>Drafter</th><th>What it is</th><th>How it guesses</th><th>Where it runs here</th></tr>
+    <tr><td><b>MTP</b></td><td>One extra transformer layer that Qwen trained with the model (block 40 of the GGUF). Qwen updated it on 2026-12-07; the file used here has the update.</td><td>One token per pass, chained, up to 6 by default in seppia, stopping once the product of its token probabilities falls below 0.65. Checked as a chain.</td><td>seppia <code>--drafter mtp</code> (which also adds suffix); llama.cpp <code>--spec-type draft-mtp</code>. Nothing to download.</td></tr>
+    <tr><td><b>DFlash2</b></td><td>A separate 395M-parameter, 5-layer model from RadixArk (790&nbsp;MB). It reads hidden states from 5 layers of the main model.</td><td>A whole block of 7 tokens in one pass ("block diffusion"); a selector picks one coherent path from the top 16 candidates at each position. seppia can check it as a tree.</td><td>seppia <code>--drafter dflash2</code>; llama.cpp <code>--spec-type draft-dflash2</code> with a Q8_0 GGUF conversion of the same model.</td></tr>
+    <tr><td><b>Suffix</b></td><td>No model. It looks for the current text earlier in the conversation and proposes what followed it there.</td><td>Can propose and check 15 to 127 tokens at once when the text repeats, as when an agent rewrites code it just read.</td><td>seppia only: <code>--drafter suffix</code>, or inside <code>hybrid</code> and <code>mtp</code>.</td></tr>
+    <tr><td><b>Hybrid</b></td><td>DFlash2 plus suffix. seppia's own choice for Qwen4 when no drafter is named and a DFlash2 checkpoint sits next to the model (otherwise it picks MTP).</td><td>The suffix copy when it has a long or strong enough match (15 tokens or more); otherwise DFlash2, with a shorter suffix match added to its tree as a hint.</td><td>seppia <code>--drafter hybrid</code>. qwen4.bat's picks 1 and 2 used plain <code>dflash2</code> at first (<a href="#corr-4">C4</a>).</td></tr>
+  </table>
+  </div>
+
+  <p>A second DFlash2 drafter exists: <a href="https://huggingface.co/incoai/Qwen4-35B-A3B-DFlash2">incoai/Qwen4-35B-A3B-DFlash2</a>, the RadixArk model fine-tuned on long-context data, with an identical configuration. It was measured here too (<a href="#s06-drafters">&sect;06</a>).</p>
+
+  <h3 id="s09-llama">llama.cpp: yes, it runs DFlash2, but slower</h3>
+  <p>llama.cpp b13171 accepts 13 speculative types: <code>none</code>, <code>draft-simple</code>, <code>draft-eagle3</code>, <code>draft-mtp</code>, <code>draft-dflash</code>, <code>draft-dspark</code>, <code>draft-dflash2</code>, <code>draft-lilicorr</code> and five model-free <code>ngram-*</code> types. For Qwen4 only <code>draft-mtp</code>, <code>draft-dflash2</code> (or <code>draft-dflash</code>, which detects the same file) and the n-gram types apply; no EAGLE-3, DSpark or LiliCorr draft exists for this model.</p>
+  <p><b>Why llama.cpp's DFlash2 underperforms.</b> b13171 feeds the drafter an average of the model's four internal residual streams. An open pull request (<a href="https://github.com/ggml-org/llama.cpp/pull/33879">#33879</a>) says RadixArk's drafter was trained on a different stream and that the average makes it "a quarter slower"; another (<a href="https://github.com/ggml-org/llama.cpp/pull/33695">#33695</a>) adds the right stream. seppia already reads that stream. Here, at 7 drafts, llama.cpp kept <span class="num">21.9</span>% of DFlash2's drafted tokens (2.52 tokens per check, against 2.47 for MTP at 2 drafts). At 3 drafts each it kept 42.6% for DFlash2 against 63.5% for MTP <span class="chip m">meas</span>.</p>
+</section>
+
+<section id="s10">
+  <div class="chapbar">
+  <p class="fno">10</p>
+  <h2>KV formats, and what seal2 is</h2>
+  </div>
+
+  <p><strong>seal2 is a way of storing the KV cache, not a drafter.</strong> It is seppia's 2-bit SealKV format: keys and values are rotated, cut into sealed blocks of 16 tokens, and coded with a trellis code at about 2.41 bits per value. The first 128 tokens and roughly the newest 200 (a 256-slot ring) stay in BF16. It comes from the SealKV paper, which calls it "effectively lossless at three bits and above and state-of-the-art at two", so 2 bits is not claimed lossless.</p>
+
+  <div class="tablebox">
+  <table>
+    <tr><th>Format (<code>--quant kv=</code>)</th><th>Bytes per token</th><th>262,144 tokens</th><th>1,048,576 tokens</th><th>Tree verification</th></tr>
+    <tr><td><b>fp8</b> (asked for as <code>int8</code>)</td><td class="n">10,240</td><td class="n">2.5 GiB</td><td class="n">10 GiB: does not fit</td><td>yes</td></tr>
+    <tr><td>bf16</td><td class="n">20,480</td><td class="n">5 GiB</td><td class="n">20 GiB: does not fit</td><td>yes</td></tr>
+    <tr><td><b>seal2</b></td><td class="n">~3,088</td><td class="n">0.76 GiB</td><td class="n">3.0 GiB</td><td>no: chain only</td></tr>
+  </table>
+  </div>
+  <p style="font-size:14px">Bytes per token from seppia's own formulas for this model, plus about 320 bytes per token for the attention indexer <span class="chip d">der</span>. The server logs agree: 2,640&nbsp;MiB for fp8 at 262,144 and 1,700&nbsp;MiB for seal2 at 524,288 <span class="chip m">meas</span>. seppia also offers seal3, seal4 and others; they were not measured here.</p>
+
+  <p><b>What seal2 costs.</b> seppia turns off tree verification and the wide suffix check with seal2: its sealed format cannot compact a tree's accepted branch (<code>gqa_compact_kv: sealed KV not supported</code>), and its rollback covers at most 8 tokens. Over the whole temperature-0 benchmark, DFlash2 kept <span class="num">2.87</span> drafted tokens per round on fp8 and <span class="num">2.28</span> on seal2 <span class="chip d">der</span>. In tokens per second, at temperature 0, it was 4% slower on the short sets, 18% on agent sessions, and 10%, 12% and 31% slower after 2,055, 29,380 and 242,523-token prompts (<a href="#s07-verdict">&sect;07</a>).</p>
+  <p><b>What it buys.</b> A full 1M-token context on a 24&nbsp;GB card, with the planted codename recalled correctly at every depth tested, up to <span class="num">986,503</span> tokens <span class="chip m">meas</span>.</p>
+</section>
+
+<section id="s11">
+  <div class="chapbar">
+  <p class="fno">11</p>
+  <h2>Using it from pi: what keeps it fast</h2>
+  </div>
+
+  <p>pi talks to the server through the OpenAI chat API, sends the thinking level as <code>reasoning_effort</code>, and, until it compacts a long session, only adds to the end of a conversation. That is what lets seppia reuse its cache: in the context-fill runs a follow-up started in 0.05&ndash;0.07&nbsp;s at every depth <span class="chip m">meas</span>. These things undo it:</p>
+  <ul>
+    <li><b>Changing the thinking level mid-session</b> (Shift+Tab). The level is in the first lines of the prompt, so the next request re-reads everything: about 19&nbsp;s at 130K tokens and 38&nbsp;s at 247K with fp8 (20&nbsp;s and 43&nbsp;s at 129K and 258K with seal2) <span class="chip m">meas</span>. Pick a level at the start of a long session and keep it.</li>
+    <li><b>Compaction</b> (automatic near the context limit, or <code>/compact</code>). The summary replaces the old messages, so the next request reads the whole shortened conversation again.</li>
+    <li><b>Switching to another session</b>, or using the chat page in between, when parking is off. seppia keeps one conversation on the card; with <code>run.bat</code>'s 3&nbsp;GB of RAM parking a return takes about 0.1&nbsp;s instead (<a href="#s08">&sect;08</a>).</li>
+    <li><b>A request that does not continue the previous prompt</b>, such as a side question that is not kept in the history. seppia keeps one checkpoint, at the end of the last prompt; a request that branches off before it is read from the start.</li>
+  </ul>
+  <p><b>The <code>off</code> level costs a little on rewrites.</b> pi sends Qwen's recommended presence penalty of 1.5 at <code>off</code>, and any penalty makes seppia turn off tree verification and the wide suffix check for that request. On the edit test, with hybrid, <code>off</code> sampling rewrote code at 752.4&nbsp;t/s against 819.6 with thinking-level sampling, 8% slower, and wrote new functions at the same speed (363.5 against 358.1) (<a href="#s06-drafters">&sect;06</a>) <span class="chip m">meas</span> <span class="chip u">n=1</span>.</p>
+  <p><b>Images.</b> On Qwen4 one image token covers 32&times;32 pixels, and seppia caps an image at 4,096 tokens (<code>--image-max-tokens</code>). A 1920&times;1080 screenshot is about 2,040 image tokens (60&times;34); with its question the request was 2,073 tokens on seppia and 2,060 on llama.cpp. It took <span class="num">0.7</span>&nbsp;s on seppia, against <span class="num">27.6</span>&nbsp;s on llama.cpp with its vision encoder on the CPU <span class="chip m">meas</span>.</p>
+</section>
+
+<section id="s-corrections">
+  <h2>What this page got wrong, and what killed each claim</h2>
+  <p>These are mistakes made during the work and caught by a measurement. They are published rather than quietly overwritten, because each one is a trap the next person can fall into.</p>
+  <ol style="font-size:14px">
+    <li id="corr-1"><b>2026-12-12 · "seppia runs at 131&nbsp;t/s on this PC".</b> The first seppia benchmark gave 130.7&nbsp;t/s, a third of the README's figure. The cause was not the engine but Windows' commit accounting, which made seppia skip pinning its n-gram table. With the page-file patch, the same benchmark ran at 440.5 <span class="chip m">meas</span>. <a href="#s05">&sect;05</a></li>
+    <li id="corr-2"><b>2026-12-12 · llama.cpp's first runs starved the PC of RAM.</b> With its default memory-mapped loading, llama.cpp kept the 20.5&nbsp;GB weights file mapped while reading the n-gram table from disk. Free RAM fell to 0.5&nbsp;GB. Loading the table into RAM instead (<code>--load-mode none --lazy-mode off</code>) kept 8.5&nbsp;GB free and decoded at 112.7&nbsp;t/s, against about 108.5 memory-mapped (seen during the run; that run's result file was later overwritten). Every llama.cpp figure on this page uses the fixed flags. <a href="#sB">Appendix B</a></li>
+    <li id="corr-3"><b>2026-12-12 · The first context-fill script measured re-reads, not appends.</b> Its side questions were not added to the conversation, so seppia read the whole conversation again for each one. The script was rewritten to append every request, as pi does. The first run's numbers are kept, labelled as full re-read speeds. <a href="#s07">&sect;07</a></li>
+    <li id="corr-4"><b>2026-12-12 · "Picks 1 and 2 use seppia's best drafter".</b> seppia's own default for Qwen4 is <code>hybrid</code> (DFlash2 plus suffix copying), but the launcher names <code>dflash2</code>, which has no suffix drafting. Measured against each other, the two were within noise on the benchmark; the copy-heavy edit test decided it: 68&ndash;75% faster on rewrites, against 8&ndash;11% slower on new code. <a href="#s06-drafters">&sect;06</a></li>
+    <li id="corr-5"><b>2026-12-12 · "One image token per 40&times;40 pixels".</b> The set-up notes said so. The vision file's own metadata says 16-pixel patches merged 2&times;2, so one token covers 32&times;32 pixels, and llama.cpp's 2,060 tokens for a 1920&times;1080 image agrees. <a href="#s11">&sect;11</a></li>
+    <li id="corr-6"><b>2026-12-12 · "Parking does not fit beside the n-gram table".</b> The set-up notes concluded this from <code>tier_host_disabled</code> in the log. That message only means seppia's <i>automatic</i> size could not be pinned: it fills seppia's pin limit of half the RAM, and Windows pinned at most 47.4% of RAM here. A fixed 3&nbsp;GB allocated and worked. <a href="#s08">&sect;08</a></li>
+  </ol>
+
+  <div class="retraction">
+    <span class="rtag">Corrected &mdash; measured with the patch</span>
+    <p><s>seppia on Windows runs at about a third of the speed seppia's README claims for an RTX&nbsp;3090.</s></p>
+    <p>With the page-file patch, seppia beat the README on every short-set and agent-session decode figure: 440.5 against 359.2&nbsp;t/s on the short sets, and 368.8 against 292.3 on agent sessions. The one exception is seal2 after the 224K window: 275.1 against 332.9. <b>The engine was never slow; Windows' accounting hid the RAM it needed.</b></p>
+  </div>
+</section>
+
+<section id="s12">
+  <div class="chapbar">
+  <p class="fno">12</p>
+  <h2>Sources, runs, and what was not measured</h2>
+  </div>
+
+  <p>This section exists so that a reader who distrusts one number can find out exactly what produced it.</p>
+
+  <h3 id="s12-external">External sources, graded</h3>
+  <p>Each item is marked <b>[P]</b> for a primary document, <b>[A]</b> for arithmetic on published specifications, or <b>[S]</b> for secondary or user-reported.</p>
+  <ul style="font-size:14px">
+    <li><b>[P]</b> Model architecture, context, sampling advice and thinking levels &mdash; <a href="https://huggingface.co/Qwen/Qwen4-35B-A3B">Qwen/Qwen4-35B-A3B</a> model card and <code>config.json</code>; the chat template inside the GGUF.</li>
+    <li><b>[P]</b> The GGUF files &mdash; <a href="https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF">unsloth/Qwen4-35B-A3B-GGUF</a>, <code>UD-IQ4_XS/</code> (two shards), <code>mmproj-BF16.gguf</code>, and <code>MTP/dflash-Qwen4-35B-A3B-Q8_0.gguf</code> for llama.cpp. Sizes and SHA-256 were checked after download.</li>
+    <li><b>[P]</b> The DFlash2 drafter &mdash; <a href="https://huggingface.co/RadixArk/Qwen4-35B-A3B-Dflash2">RadixArk/Qwen4-35B-A3B-Dflash2</a>; its long-context fine-tune <a href="https://huggingface.co/incoai/Qwen4-35B-A3B-DFlash2">incoai/Qwen4-35B-A3B-DFlash2</a>; the method, <a href="https://inco.ai/blog/dflash2/">Inco AI's DFlash&nbsp;2 post</a> (2026-08).</li>
+    <li><b>[P]</b> seppia &mdash; <a href="https://github.com/sfumato-ai/seppia">sfumato-ai/seppia</a> at <code>65f7881</code> (2026-12-11): README speed tables, <code>--help</code>, and the source for parking (<code>src/tier/make.cpp</code>), memory checks (<code>src/core/os/mem.cpp</code>) and request limits (<code>src/serve/openai.cpp</code>).</li>
+    <li><b>[P]</b> SealKV, the seal2 format &mdash; the paper, arXiv <a href="https://arxiv.org/abs/2612.02036">2612.02036</a>. seppia's README gives 1.95&nbsp;GiB for a 1M-token seal2 cache. seppia's own formulas give 3.0&nbsp;GiB for the KV alone and about 3.3&nbsp;GiB with the attention indexer, which matches the 1,700&nbsp;MiB logged at 524,288 tokens, so the README figure looks low <b>[A]</b>.</li>
+    <li><b>[P]</b> llama.cpp b13171 &mdash; <a href="https://github.com/ggml-org/llama.cpp/releases/tag/b13171">release</a> (Windows CUDA 12.4 build) and <code>llama-server --help</code>.</li>
+    <li><b>[S]</b> llama.cpp feeds DFlash2 the wrong hidden state &mdash; open pull requests <a href="https://github.com/ggml-org/llama.cpp/pull/33879">#33879</a> and <a href="https://github.com/ggml-org/llama.cpp/pull/33695">#33695</a>. Consistent with the low acceptance measured here, but not tested with either change.</li>
+    <li><b>[S]</b> llama.cpp DFlash + <code>--mmproj</code> returns HTTP 500 on image requests &mdash; open pull request <a href="https://github.com/ggml-org/llama.cpp/pull/34319">#34319</a>, reported on Apple Metal. Not seen here: pick 5 described a 320&times;200 test image correctly, in 1.0&nbsp;s.</li>
+    <li><b>[P]</b> pi 1.9.1 &mdash; its bundled <code>docs/settings.md</code>, <code>docs/compaction.md</code> and <code>docs/models.md</code>.</li>
+  </ul>
+
+  <h3 id="s12-runs">This page's own runs</h3>
+  <p>All on 2026-12-12, on the machine described in the header. The four scripts below are in the set-up's <code>bench</code> folder; each of their runs saved its JSON result and the server's full log. The launcher smoke tests kept server logs only.</p>
+  <ul style="font-size:14px">
+    <li><b>compare.py</b> &mdash; seppia's <code>bench.py</code> (llm-serving-bench v3.3) against each setup, started fresh on its own port: short sets, three 8-turn agent sessions, and long windows of 4K, 32K and 224K tokens. 4&ndash;10 minutes per setup. It records the lowest free RAM and the peak video memory during the run. A seppia run without the pinned table is saved under a separate name. Settings match seppia's README: temperature 0, vision off, int8 (fp8) KV at 262K.</li>
+    <li><b>depth.py</b> &mdash; one conversation filled with Python standard-library source to about 245K (fp8, twice: DFlash2 alone and hybrid) and 987K (seal2) tokens, with code, recall and thinking requests at each step. Speeds come from seppia's own per-request log line.</li>
+    <li><b>switch.py</b> &mdash; two conversations, 89K and 25K tokens, in five alternating turns (A1 B1 A2 B2 A3), with no parking, RAM parking and SSD parking.</li>
+    <li><b>edit.py</b> &mdash; six functions from the standard library rewritten with type hints after the source was read, once with the server's sampling and once with pi's <code>off</code> sampling, per drafter.</li>
+    <li><b>Smoke tests</b> &mdash; picks 1, 2, 5 and 7 answered a text question, made a tool call and described a 320&times;200 test image (picks 1 and 2 before they moved to the hybrid drafter); picks 3, 4 and 6 have no saved smoke test. pi was run headless at each thinking level, with tools and with an image, and through <code>run.bat</code> with two sessions.</li>
+  </ul>
+
+  <h3 id="s12-negative">What was not measured</h3>
+  <ul>
+    <li><b>Answer quality at seal2 against fp8.</b> Only the planted codename was checked, and it was recalled right at every depth. SealKV's paper calls 2-bit "state-of-the-art", not lossless. A real task suite at both formats would settle it.</li>
+    <li><b>llama.cpp with <code>--parallel 2</code></b>, and llama.cpp with the DFlash2 input fix from the open pull requests.</li>
+    <li><b>fp8 contexts between 262K and 524K.</b> By arithmetic, about 400K might fit in video memory (2,168&nbsp;MiB was still free at 245K). Not tried.</li>
+    <li><b>seppia built with CUDA 13.4 or newer</b>, which turns on its L2 cache hints. It needs a newer toolkit, and maybe a newer driver.</li>
+    <li><b>seppia's other KV formats</b> (seal3, seal4 and others), and llama.cpp's drafter lengths beyond 2, 3 and 7.</li>
+    <li><b>Long agent sessions in pi itself.</b> The context-fill script imitates pi's requests; a real multi-hour session with compaction was not timed.</li>
+  </ul>
+</section>
+
+<section id="sA">
+<div class="chapbar"><p class="fno">A</p><h2>Appendix A &middot; Building seppia on Windows</h2></div>
+<p><strong>seppia at <code>65f7881</code> builds on Windows with Visual Studio 2022 and CUDA 12.8 after one one-line fix, and runs at full speed after a second patch.</strong> The build uses CMake preset <code>sm86</code> for the RTX&nbsp;3090 and takes about 7 minutes from scratch.</p>
+<ul>
+  <li><b><code>msvc-mix-cu.patch</code></b> moves one <code>constexpr</code> line in <code>src/kernels/dense/mix.cu</code>, which MSVC rejects as written.</li>
+  <li><b><code>win-pagefile-growth.patch</code></b> counts the page file's room to grow as available commit, so seppia pins its n-gram table (<a href="#s05">&sect;05</a>).</li>
+</ul>
+<p><code>build-seppia.cmd</code> applies the patches and builds; with <code>pull</code> it first takes them out, pulls and puts them back. If a patch no longer applies after an update, it still builds, but ends with a loud warning and exit code 2 instead of <code>BUILD OK</code>, so a slow binary is never built silently.</p>
+<pre><span class="c">:: after vcvars64.bat (Visual Studio 2022), with CUDA_PATH set to the CUDA 12.8 toolkit</span>
+cd seppia
+git apply ..\qwen4\seppia-build\msvc-mix-cu.patch
+git apply ..\qwen4\seppia-build\win-pagefile-growth.patch
+cmake --preset sm86 -DSEPPIA_BUILD_TESTS=OFF
+cmake --build --preset sm86 --target seppia -j 8
+build\sm86\seppia.exe --version</pre>
+</section>
+
+<section id="sB">
+<div class="chapbar"><p class="fno">B</p><h2>Appendix B &middot; The llama.cpp command, flag by flag</h2></div>
+<p><strong>llama.cpp needed five settings beyond its defaults (highlighted) to run this model well on a 24&nbsp;GB card</strong>, as well as a fixed context, one slot and flash attention. Pick 5 (DFlash2) is shown; picks 6 and 7 change only the drafter flags.</p>
+<pre>llama-server.exe -m Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf --alias qwen4-35b-a3b
+  --mmproj mmproj-BF16.gguf <span class="f">--no-mmproj-offload</span>   <span class="c">:: the card is full: vision encoder in RAM (27.8 s per 1080p image)</span>
+  -c 262144 --parallel 1 -fa on <span class="f">-ctk q8_0 -ctv q8_0</span>   <span class="c">:: 8-bit KV; b13171 also offers f8_e4m3, seppia's fp8 format (not tried)</span>
+  <span class="f">-ot per_layer_token_embd=CPU</span>            <span class="c">:: the 10.7 GiB n-gram table stays in RAM; every other layer on the GPU</span>
+  <span class="f">--load-mode none --lazy-mode off</span>        <span class="c">:: read the table into RAM once; memory-mapped, free RAM fell to 0.5 GB</span>
+  <span class="f">--cache-ram 2048</span>                        <span class="c">:: prompt cache in RAM capped at 2 GiB (default 8 GiB)</span>
+  --spec-type draft-dflash2 -md dflash-Qwen4-35B-A3B-Q8_0.gguf --spec-draft-n-max 3   <span class="c">:: 3 drafts: 146.6 t/s, against 129.6 with the default 7</span>
+  --jinja --temp 1.0 --top-p 0.95 --top-k 20 --min-p 0.0 --api-key dummy --host 127.0.0.1 --port 1234</pre>
+<p>With <code>-ot</code> set, llama.cpp's automatic fitting gives up (the log prints <code>failed to fit params ... abort</code>) and puts every layer on the GPU: 23,400&ndash;24,200 of the card's 24,576&nbsp;MiB in use after loading, desktop included, with peaks up to 24,300. That is expected, and it is what makes it fit. Pick 5 is the tightest, so close GPU-heavy programs before starting it.</p>
+</section>
+
+<footer>Field guide · updated <b>2026-12-12 (first pass &mdash; set-up, engines, drafters, context, parking)</b>. Measured on one RTX&nbsp;3090 under Windows 11: seppia v0.6.4 at <code>65f7881</code> with two local patches, against llama.cpp b13171, on Unsloth's UD-IQ4_XS files. Sections <a href="#s04">&sect;04</a> to <a href="#s11">&sect;11</a> come from runs of seppia's benchmark suite and four purpose-written scripts (context fill, conversation switching, copy-heavy edits, launcher tests). Prose by Claude (Opus 5.5) from those runs, the engines' source and the model's files; questions and the go-ahead from the PC's owner. &middot; Measured base: one RTX&nbsp;3090, 2026-12-12.</footer>
+
+
+</div>
+</div>
+</body>
+</html>
