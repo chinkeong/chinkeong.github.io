@@ -442,6 +442,7 @@
   <a href="#s04-pi" style="padding-left:22px">pi set-up</a>
   <a href="#s05">05 · The Windows fix: from 131 to 441&nbsp;t/s</a>
   <a href="#s06">06 · Speed: seppia against llama.cpp</a>
+  <a href="#s06-why" style="padding-left:22px">why seppia is about three times as fast</a>
   <a href="#s06-t1" style="padding-left:22px">at temperature 1.0, as pi runs it</a>
   <a href="#s06-drafters" style="padding-left:22px">drafters compared</a>
   <a href="#s07">07 · Speed as the context fills: 262K against 1M</a>
@@ -468,7 +469,7 @@
   <p class="eyebrow">Field guide · Local inference</p>
   <h1>Qwen4-35B-A3B on a 24&nbsp;GB RTX&nbsp;3090: seppia, llama.cpp, and the settings for a coding agent</h1>
   <p class="lede">Qwen's 35B mixture-of-experts model, run locally on one RTX&nbsp;3090 under Windows 11 for the pi coding agent. It was measured on 2026-12-12 with two engines, four drafter setups, two KV-cache formats and contexts up to a million tokens. The launcher to copy is in <a href="#s04">&sect;04</a>, and every recommendation carries the measurement behind it.</p>
-  <p style="font-size:14px; max-width:74ch; margin:0 0 10px"><strong>Evidence tier.</strong> Everything here was measured on one machine: an RTX&nbsp;3090 (350&nbsp;W limit, PCIe&nbsp;4.0&nbsp;x16, driver 610.88), 32&nbsp;GB DDR4 and Windows&nbsp;11. The engines were seppia v0.6.4 (commit <code>65f7881</code> plus two local patches, CUDA 12.8) and llama.cpp b13171 (CUDA 12.4 release). The headline speeds come from seppia's own benchmark suite, and each configuration ran once; the context-fill and parking tests are single runs too, marked <span class="chip u">n=1</span>. The owner of the PC set the questions. Claude (Opus 5.5) ran the measurements and wrote this page. Corrections are <a href="#s-corrections">listed</a>; instruments, run logs and what was never measured are in <a href="#s12">&sect;12</a>.</p>
+  <p style="font-size:14px; max-width:74ch; margin:0 0 10px"><strong>Evidence tier.</strong> Everything here was measured on one machine: an RTX&nbsp;3090 (350&nbsp;W limit, PCIe&nbsp;4.0&nbsp;x16, driver 610.88), 32&nbsp;GB DDR4 and Windows&nbsp;11. The engines were seppia v0.6.4 (commit <code>65f7881</code> plus two local patches, CUDA 12.8) and llama.cpp b13171 (CUDA 12.4 release). The headline speeds come from seppia's own benchmark suite, and each configuration ran once; the context-fill and parking tests are single runs too, marked <span class="chip u">n=1</span>. The owner of the PC set the questions. Claude (Opus 5.5) ran the measurements and wrote this page. Corrections are <a href="#s-corrections">listed</a>; instruments, run logs and what was never measured are in <a href="#s12">&sect;12</a>. One pi session (<a href="#s12-negative">&sect;12</a>) and correction <a href="#corr-7">C7</a> were observed later, on the current build: <code>15e2794</code> with the page-file patch.</p>
   <details style="font-size:14px; max-width:74ch; margin:0 0 6px">
     <summary style="cursor:pointer; color:var(--accent-ink); font-family:var(--mono); font-size:12px">Full provenance &mdash; dates, hours, rounds, confidence tiers</summary>
     <p style="margin:10px 0 6px"><b>Round 1, 2026-12-12, 01:26&ndash;04:13 (UTC+8).</b> seppia built from source and patched; the model and drafters downloaded and hash-checked; llama.cpp b13171 downloaded; pi set up; seppia benchmarked. A Windows Update restart at 04:13 ended the session mid-benchmark.</p>
@@ -510,7 +511,7 @@
 
   <h3 id="s01-learned">The six things worth knowing</h3>
   <ol>
-    <li><b>seppia is about three times as fast as llama.cpp on this model.</b> At temperature 0 it decoded <span class="num">440.5</span>&nbsp;t/s against llama.cpp's best of <span class="num">148.8</span> <span class="chip m">meas</span>, and it reads prompts about twice as fast. A 1920&times;1080 image took 0.7&nbsp;s instead of 27.8&nbsp;s (<a href="#s06">&sect;06</a>).</li>
+    <li><b>seppia is about three times as fast as llama.cpp on this model.</b> At temperature 0 it decoded <span class="num">440.5</span>&nbsp;t/s against llama.cpp's best of <span class="num">148.8</span> <span class="chip m">meas</span>, and it reads prompts about twice as fast. A 1920&times;1080 image took 0.7&nbsp;s instead of 27.8&nbsp;s (<a href="#s06">&sect;06</a>). Both read about 2.74&nbsp;GB of weights and cache per token: seppia reads it 1.64&times; faster, its drafting rounds cost less, and they keep more tokens (<a href="#s06-why">why</a>).</li>
     <li><b>On Windows, seppia first ran at a third of that speed.</b> The graphics driver charges video memory against Windows' commit limit, so seppia saw no room to pin its 10.73&nbsp;GiB lookup table in RAM. A 60-line patch fixed it (<a href="#s05">&sect;05</a>).</li>
     <li><b>Speed does not fall as the context fills</b>, up to the 262K used with fp8: in two single runs at temperature 1.0, code was written at 332&ndash;443&nbsp;t/s with DFlash2 alone and 279&ndash;421 with hybrid, from 3K to 247K tokens deep, with no trend. The cost of depth is the time to re-read a conversation from scratch: 38&nbsp;s at 245K (<a href="#s07">&sect;07</a>).</li>
     <li><b>1M tokens fit on the card, at a price.</b> The seal2 KV format makes a million tokens fit in about 3.3&nbsp;GiB, but it turns off tree verification. At temperature 0 that cost 4% on the short sets, 18% on agent sessions and 31% after a 242,523-token prompt; as pi runs it (hybrid, temperature 1.0), 0% and 7%. A full re-read of a million tokens takes 212&nbsp;s (<a href="#s10">&sect;10</a>).</li>
@@ -563,7 +564,7 @@
     <dd>seppia's <code>accept=</code> figure: how many drafted tokens the big model kept per checking pass, on average, not counting the one token it adds itself. Higher is faster. Over the whole temperature-0 benchmark, DFlash2 on fp8 KV kept <span class="num">2.87</span> per round <span class="chip d">der</span>.</dd>
 
     <dt>Tree and chain verification</dt>
-    <dd>A chain checks one line of guesses. A tree checks several alternative branches (up to 8 tokens, up to 4 branches per position) in the same pass, so more guesses survive. seppia uses a tree only with DFlash2, an unsealed KV cache (fp8 or bf16), the n-gram table pinned in RAM, and no sampling penalties.</dd>
+    <dd>A chain checks one line of guesses. A tree checks several alternative branches (8 positions, each guess branching into up to 4 alternatives) in the same pass, so more guesses survive. seppia uses a tree only with DFlash2, an unsealed KV cache (fp8 or bf16), the n-gram table pinned in RAM, and no sampling penalties.</dd>
 
     <dt>Temperature</dt>
     <dd>How much randomness the model uses when picking each token. 0 is "greedy" (always the most likely token), which is how speed benchmarks are run. pi samples at 1.0, Qwen's recommended setting with thinking on, so drafts are accepted less often and real speeds are lower (<a href="#s06-t1">&sect;06</a>).</dd>
@@ -640,7 +641,7 @@ call qwen4.bat 1                                     <span class="c">:: or: call
 
   <div class="callout warn">
     <span class="tag">Check this after every start</span>
-    <p><b>The log must show <code>PLE io=ram (UVA pinned 10.73 GiB, zero-copy GPU gather)</code>.</b> If it shows <code>PLE UVA pin skipped</code>, seppia runs at about a third of the speed. Close programs until about 15&nbsp;GB of RAM is available and start again. On Windows this also needs the page-file patch in <a href="#s05">&sect;05</a>.</p>
+    <p><b>After the first answer, no <code>[seppia:perf:warn]</code> line may name <code>ple_uva_fallback</code> or <code>ple_direct_io</code>.</b> Those mean the n-gram table is not pinned, and seppia runs at less than half the speed (a third on the measured build, 42&ndash;46% on the current one); it repeats the warning after every answer. Close programs until about 15&nbsp;GB of RAM is available and start again. On Windows this also needs the page-file patch in <a href="#s05">&sect;05</a>. Do not wait for <code>PLE io=ram</code> in a console window: seppia hides its load messages there (<a href="#corr-7">C7</a>).</p>
   </div>
 
   <h3 id="s04-menu">Every launcher pick, and when to take it</h3>
@@ -671,8 +672,10 @@ rem  llm-serving-bench v3.3: temperature 0, text only, one request at a time).
 rem  Decode tok/s: &quot;all&quot; = short sets + code, &quot;agent&quot; = three 8-turn agent sessions.
 rem  Full notes and tables: E:\AI\qwen4\AGENTS.md. For daily use with pi, run run.bat:
 rem  pick 1 plus 3 GB of RAM parking (&quot;run.bat long&quot;: pick 2 at 524,288 tokens).
-rem  - seppia must pin its 10.73 GiB PLE table in RAM. Check the log for
-rem    &quot;PLE io=ram (UVA pinned&quot;. Without the pin: 130.7 tok/s instead of 440.5.
+rem  - seppia must pin its 10.73 GiB PLE table in RAM. If it did not, a line
+rem    &quot;[seppia:perf:warn] ple_uva_fallback(...)&quot; follows every answer (in a
+rem    console the load log, &quot;PLE io=ram&quot;, is hidden). Without the pin:
+rem    130.7 tok/s instead of 440.5.
 rem    The pin needs ~15 GB of free RAM at start, and a seppia built with
 rem    seppia-build\win-pagefile-growth.patch (build-seppia.cmd applies it).
 rem  - [1] 440.3 all / 361.6 agent (seppia README, RTX 3090: 359.2 / 292.3).
@@ -906,8 +909,8 @@ if %AVAIL% GEQ 17500 (
 echo Only %AVAIL% MB of RAM available: starting without parking ^(it needs about 17,500^).
 if %AVAIL% LSS 15500 (
   echo WARNING: seppia needs about 15,000 MB available to pin its n-gram table. Without the
-  echo pin it runs at a third of the speed. Close some programs, or check the log for
-  echo &quot;PLE io=ram&quot; once it has loaded.
+  echo pin it runs at less than half the speed. Close some programs, or check that no
+  echo [seppia:perf:warn] line naming ple_uva_fallback follows the first answer.
 )
  :start
 call &quot;%~dp0qwen4.bat&quot; %CTX% %PICK%</pre>
@@ -945,7 +948,7 @@ call &quot;%~dp0qwen4.bat&quot; %CTX% %PICK%</pre>
 
   <div class="callout warn">
     <span class="tag">Check this after every seppia start</span>
-    <p><b>The log must say <code>qwen4: PLE io=ram (UVA pinned 10.73 GiB, zero-copy GPU gather)</code>.</b> If it says <code>PLE UVA pin skipped (...)</code>, seppia is reading the n-gram table from the SSD, tree verification is off, and prefill is about 12 times slower. Close memory-hungry programs and start again.</p>
+    <p><b>After the first answer, no <code>[seppia:perf:warn]</code> line may name <code>ple_uva_fallback</code> or <code>ple_direct_io</code>.</b> Those mean the n-gram table is not pinned, so tree verification is off; <code>ple_direct_io</code> adds that the table is read from the SSD, and prefill is then about 12 times slower. Close memory-hungry programs and start again. The load message itself, <code>qwen4: PLE io=ram (UVA pinned 10.73 GiB, zero-copy GPU gather)</code> or <code>PLE UVA pin skipped (...)</code>, shows only when seppia's output is not a console window (as when it goes to a file) or when it is started with <code>--no-banner</code>; otherwise its loading display hides it (<code>src/cli/hud.cpp:553</code>).</p>
   </div>
 
   <h3 id="s05-why">What happened</h3>
@@ -1007,12 +1010,153 @@ call &quot;%~dp0qwen4.bat&quot; %CTX% %PICK%</pre>
   </figure>
 
   <ul>
-    <li><b>Same drafter, DFlash2:</b> seppia <span class="num">440.5</span>; llama.cpp <span class="num">129.6</span>&nbsp;t/s with 7 drafts per round (the bar above) and 146.6 with 3 (pick 5). That is 3.0&ndash;3.4&times; on the short sets and 2.8&ndash;3.3&times; on agent sessions <span class="chip d">der</span>. The engines alone differ 1.6&times; (no drafter, below); seppia also gets more from the drafter, partly because llama.cpp feeds it a different input from the one it was trained on (<a href="#s09-llama">&sect;09</a>).</li>
+    <li><b>Same drafter, DFlash2:</b> seppia <span class="num">440.5</span>; llama.cpp <span class="num">129.6</span>&nbsp;t/s with 7 drafts per round (the bar above) and 146.6 with 3 (pick 5). That is 3.0&ndash;3.4&times; on the short sets and 2.8&ndash;3.3&times; on agent sessions <span class="chip d">der</span>. The engines alone differ 1.6&times; (no drafter, below); seppia also gets more from the drafter, partly because llama.cpp feeds it a different input from the one it was trained on (<a href="#s09-llama">&sect;09</a>). The split is worked out <a href="#s06-why">below</a>.</li>
     <li><b>Similar drafter, MTP</b> (seppia's adds suffix copying): 354.0 against 148.8, so 2.4&times; (2.5&times; on agent sessions) <span class="chip d">der</span>. MTP was llama.cpp's fastest drafter.</li>
     <li><b>No drafter:</b> 185.8 against 113.0, so 1.6&times; (1.7&times;) <span class="chip d">der</span>. This is the engines alone.</li>
     <li><b>Reading prompts:</b> seppia read 6,450&ndash;7,430&nbsp;t/s with fp8 KV, against llama.cpp's 3,050&ndash;3,610 with no drafter and 1,310&ndash;2,770 with one, at 4K to 224K tokens (MTP's 224K collapse aside) <span class="chip m">meas</span>.</li>
     <li><b>Against seppia's own README</b> (an RTX&nbsp;3090 at 300&nbsp;W): this PC decoded faster on every row of the README's per-task table, 440.5 against 359.2 and 368.8 against 292.3 for agent sessions <span class="chip">cited</span>. The one exception was seal2 after the 224K window: 275.1 against 332.9. The README's tables were measured on 2026-12-07, before a 2026-12-11 change that added faster 8-bit kernels (s8tc) and a new tree search (Lattice-DDTree), and its card ran at 300&nbsp;W against 350&nbsp;W here. Prompt reading was 6&ndash;10% below the README's at 4K, and within 4% at 32K and 224K.</li>
   </ul>
+
+  <h3 id="s06-why">Why seppia is about three times as fast</h3>
+
+  <p><strong>Every token means reading the model's weights from video memory, so speed comes down to how many bytes a token needs and how fast the engine moves them.</strong> A token here reads 8 of the 256 experts in every layer, all the other weights except the two embedding tables (of which it reads a few rows), and the recurrent state and cache: 2.74&nbsp;GB, about the same in both engines (table below). The RTX&nbsp;3090's memory is rated at 936&nbsp;GB/s (19.5&nbsp;Gb/s per pin on a 384-bit bus), so writing one token at a time can never pass about <span class="num">342</span>&nbsp;t/s <span class="chip d">der</span>.</p>
+
+  <div class="tablebox">
+  <table>
+    <tr><th>Read for every token</th><th class="n">seppia, MB<br><span class="hint">as held on the card</span></th><th class="n">llama.cpp, MB<br><span class="hint">as stored in the file</span></th></tr>
+    <tr><td>Linear-attention layers (30 of 40)</td><td class="n">841.8</td><td class="n">794.6</td></tr>
+    <tr><td>Routed experts: 8 of 256, in 40 layers</td><td class="n">545.3</td><td class="n">545.3</td></tr>
+    <tr><td>Output layer (248,320-token vocabulary)</td><td class="n">445.0</td><td class="n">417.2</td></tr>
+    <tr><td>Hyper-connection mixers (4 residual streams)</td><td class="n">343.3</td><td class="n">325.8</td></tr>
+    <tr><td>Full-attention layers (10 of 40)</td><td class="n">289.7</td><td class="n">289.7</td></tr>
+    <tr><td>Shared expert</td><td class="n">133.9</td><td class="n">134.0</td></tr>
+    <tr><td>Router</td><td class="n">41.9</td><td class="n">83.9</td></tr>
+    <tr><td>N-gram projections and sparse-attention indexer</td><td class="n">23.9</td><td class="n">68.3</td></tr>
+    <tr><td>Recurrent state and KV cache, at 1K tokens</td><td class="n">76.6</td><td class="n">77.3</td></tr>
+    <tr><td><b>Total</b></td><td class="n"><b>2,741</b></td><td class="n"><b>2,736</b></td></tr>
+  </table>
+  </div>
+  <p style="font-size:14px">Sizes come from the GGUF file's tensor list <span class="chip d">der</span>. When it loads, seppia repacks the quantized dense matrices into tiles for its 8-bit tensor-core kernels (<code>src/models/qwen4/load.cpp:884</code>): 6 bits per weight for Q5_K and 7 for Q6_K, against 5.5 and 6.6 in the file, while Q8_0 stays at 8.5. It also stores the router in 16 bits instead of 32 and converts the 16-bit n-gram projections and indexer to 8 bits, and below about 2,048 tokens of context it skips the indexer's query projection. The llama.cpp column assumes every stored matrix is read in full, with its q8_0 KV cache. The recurrent state is also written back every token (66&nbsp;MB, not counted), and the n-gram table's 16 rows per token (1.2&nbsp;KB) cross PCIe from RAM. The seppia column is the measured build, <code>65f7881</code>. The current build (<code>15e2794</code>) searches the output layer through a pruned index: it reads at least about 138&nbsp;MB of it instead of 445, plus the rows that survive its filter, an amount that was not measured. That lifts the one-token-at-a-time limit to at most about 385&nbsp;t/s; that build was not measured without a drafter. Source lines in this section are cited at <code>15e2794</code>; the code they point to is the same at <code>65f7881</code>.</p>
+
+  <figure>
+    <svg viewBox="0 0 640 158" role="img" aria-label="Bar chart of memory read speed during a single-token step, no drafter, temperature 0. seppia 508 gigabytes per second, 54 percent of the rated 936. llama.cpp 308 gigabytes per second, 33 percent. Both read about 2.74 gigabytes per token: seppia in 5.40 milliseconds, llama.cpp in 8.87. Measured 2026-12-12.">
+      <text class="dlabel" x="16" y="16">GB/s read during a single-token step, no drafter &mdash; higher is better</text>
+      <g stroke="var(--line)" stroke-width="1"><line x1="170" y1="26" x2="170" y2="92"/><line x1="280" y1="26" x2="280" y2="92"/><line x1="390" y1="26" x2="390" y2="92"/><line x1="500" y1="26" x2="500" y2="92"/><line x1="610" y1="26" x2="610" y2="92"/></g>
+      <text class="axis-t" x="162" y="47" text-anchor="end">seppia · none</text>
+      <rect x="170" y="32" width="223.5" height="22" rx="3" fill="var(--accent)"><title>seppia, no drafter: 2.741 GB per token in 5.40 ms = 508 GB/s, 54% of the rated 936</title></rect>
+      <text class="dlabel" x="399.5" y="47">508 GB/s &middot; 54%</text>
+      <text class="axis-t" x="162" y="79" text-anchor="end">llama.cpp · none</text>
+      <rect x="170" y="64" width="135.5" height="22" rx="3" fill="var(--muted)"><title>llama.cpp, no drafter: 2.736 GB per token in 8.87 ms = 308 GB/s, 33% of the rated 936</title></rect>
+      <text class="dlabel" x="311.5" y="79">308 GB/s &middot; 33%</text>
+      <line x1="581.9" y1="24" x2="581.9" y2="94" stroke="var(--ink)" stroke-width="1.5"><title>Rated: 19.5 Gb/s per pin on a 384-bit bus = 936 GB/s</title></line>
+      <line x1="571.3" y1="24" x2="571.3" y2="94" stroke="var(--ink)" stroke-width="1" stroke-dasharray="3 3"><title>912 GB/s: the 9,501 MHz memory clock (19.0 Gb/s) nvidia-smi showed during a later pi session; the benchmark runs did not record it</title></line>
+      <text class="dlabel" x="586.9" y="40">936</text>
+      <text class="dlabel" x="566.3" y="40" text-anchor="end">912</text>
+      <text class="axis-t" x="170" y="108" text-anchor="middle">0</text>
+      <text class="axis-t" x="280" y="108" text-anchor="middle">250</text>
+      <text class="axis-t" x="390" y="108" text-anchor="middle">500</text>
+      <text class="axis-t" x="500" y="108" text-anchor="middle">750</text>
+      <text class="axis-t" x="610" y="108" text-anchor="middle">1,000</text>
+      <text class="axis-t" x="16" y="130">solid: rated 936 GB/s · dashed: 912 GB/s, the 9,501 MHz memory clock seen in a later pi session</text>
+      <text class="axis-t" x="16" y="148">2026-12-12 · RTX 3090 · bytes per token from the GGUF tensor list ÷ measured time per token</text>
+    </svg>
+    <figcaption><b>Both engines read about 2.74&nbsp;GB per token; seppia reads it in 5.40&nbsp;ms, llama.cpp in 8.87.</b> That is 54% and 33% of the rated bandwidth, and the whole of the 1.6&times; gap with no drafter. <span class="chip d">der</span></figcaption>
+  </figure>
+
+  <p><strong>A drafter gets past that limit.</strong> One pass over the weights, a round, checks 8 positions at once: the last token and the drafter's guesses for the next ones. It keeps every guess that matches what the model would have written, plus one token of its own. seppia's 438.8&nbsp;t/s with DFlash2 is 128% of the one-token-at-a-time limit for that reason.</p>
+
+  <figure>
+    <svg viewBox="0 0 640 214" role="img" aria-label="Timeline of 40 milliseconds of decoding, drawn to scale. Each block is one pass over the weights, labelled with the tokens it keeps. seppia without a drafter: a 5.40 millisecond pass per token, 7.4 tokens in 40 milliseconds. llama.cpp without a drafter: 8.87 milliseconds per token, 4.5 tokens. seppia with DFlash2: a 9.14 millisecond pass checks 8 positions and keeps 4.0 tokens, 17.5 tokens in 40 milliseconds. llama.cpp with DFlash2 at 7 drafts: a 19.78 millisecond pass checks 8 positions and keeps 2.6 tokens, 5.2 tokens in 40 milliseconds.">
+      <defs><clipPath id="why-clip"><rect x="170" y="20" width="400" height="150"/></clipPath></defs>
+      <text class="dlabel" x="16" y="16">40 ms of decoding, to scale &middot; one block = one pass over the weights</text>
+      <g stroke="var(--line)" stroke-width="1"><line x1="170" y1="26" x2="170" y2="168"/><line x1="270" y1="26" x2="270" y2="168"/><line x1="370" y1="26" x2="370" y2="168"/><line x1="470" y1="26" x2="470" y2="168"/><line x1="570" y1="26" x2="570" y2="168"/></g>
+      <text class="axis-t" x="608" y="24" text-anchor="middle">tokens</text>
+      <text class="axis-t" x="162" y="46" text-anchor="end">seppia · none</text>
+      <g clip-path="url(#why-clip)"><rect x="170.0" y="30" width="52.0" height="24" rx="3" fill="var(--accent)"><title>seppia · none: pass 1, 5.40 ms, keeps 1.00 tokens on average</title></rect><text class="dlabel" x="196.0" y="46" text-anchor="middle" style="fill:var(--ground)">1</text><rect x="224.0" y="30" width="52.0" height="24" rx="3" fill="var(--accent)"><title>seppia · none: pass 2, 5.40 ms, keeps 1.00 tokens on average</title></rect><text class="dlabel" x="250.0" y="46" text-anchor="middle" style="fill:var(--ground)">1</text><rect x="278.0" y="30" width="52.0" height="24" rx="3" fill="var(--accent)"><title>seppia · none: pass 3, 5.40 ms, keeps 1.00 tokens on average</title></rect><text class="dlabel" x="304.0" y="46" text-anchor="middle" style="fill:var(--ground)">1</text><rect x="332.0" y="30" width="52.0" height="24" rx="3" fill="var(--accent)"><title>seppia · none: pass 4, 5.40 ms, keeps 1.00 tokens on average</title></rect><text class="dlabel" x="358.0" y="46" text-anchor="middle" style="fill:var(--ground)">1</text><rect x="386.0" y="30" width="52.0" height="24" rx="3" fill="var(--accent)"><title>seppia · none: pass 5, 5.40 ms, keeps 1.00 tokens on average</title></rect><text class="dlabel" x="412.0" y="46" text-anchor="middle" style="fill:var(--ground)">1</text><rect x="440.0" y="30" width="52.0" height="24" rx="3" fill="var(--accent)"><title>seppia · none: pass 6, 5.40 ms, keeps 1.00 tokens on average</title></rect><text class="dlabel" x="466.0" y="46" text-anchor="middle" style="fill:var(--ground)">1</text><rect x="494.0" y="30" width="52.0" height="24" rx="3" fill="var(--accent)"><title>seppia · none: pass 7, 5.40 ms, keeps 1.00 tokens on average</title></rect><text class="dlabel" x="520.0" y="46" text-anchor="middle" style="fill:var(--ground)">1</text><rect x="548.0" y="30" width="52.0" height="24" rx="3" fill="var(--accent)" opacity="0.35"><title>seppia · none: pass 8, 5.40 ms, keeps 1.00 tokens on average</title></rect></g>
+      <text class="dlabel" x="608" y="46" text-anchor="middle">7.4</text>
+      <text class="axis-t" x="162" y="76" text-anchor="end">llama.cpp · none</text>
+      <g clip-path="url(#why-clip)"><rect x="170.0" y="60" width="86.7" height="24" rx="3" fill="var(--muted)"><title>llama.cpp · none: pass 1, 8.87 ms, keeps 1.00 tokens on average</title></rect><text class="dlabel" x="213.3" y="76" text-anchor="middle" style="fill:var(--ground)">1</text><rect x="258.7" y="60" width="86.7" height="24" rx="3" fill="var(--muted)"><title>llama.cpp · none: pass 2, 8.87 ms, keeps 1.00 tokens on average</title></rect><text class="dlabel" x="302.0" y="76" text-anchor="middle" style="fill:var(--ground)">1</text><rect x="347.4" y="60" width="86.7" height="24" rx="3" fill="var(--muted)"><title>llama.cpp · none: pass 3, 8.87 ms, keeps 1.00 tokens on average</title></rect><text class="dlabel" x="390.8" y="76" text-anchor="middle" style="fill:var(--ground)">1</text><rect x="436.1" y="60" width="86.7" height="24" rx="3" fill="var(--muted)"><title>llama.cpp · none: pass 4, 8.87 ms, keeps 1.00 tokens on average</title></rect><text class="dlabel" x="479.5" y="76" text-anchor="middle" style="fill:var(--ground)">1</text><rect x="524.8" y="60" width="86.7" height="24" rx="3" fill="var(--muted)" opacity="0.35"><title>llama.cpp · none: pass 5, 8.87 ms, keeps 1.00 tokens on average</title></rect></g>
+      <text class="dlabel" x="608" y="76" text-anchor="middle">4.5</text>
+      <text class="axis-t" x="162" y="126" text-anchor="end">seppia · DFlash2</text>
+      <g clip-path="url(#why-clip)"><rect x="170.0" y="110" width="89.4" height="24" rx="3" fill="var(--accent)"><title>seppia · DFlash2: pass 1, 9.14 ms, keeps 4.01 tokens on average</title></rect><text class="dlabel" x="214.7" y="126" text-anchor="middle" style="fill:var(--ground)">4.0</text><rect x="261.4" y="110" width="89.4" height="24" rx="3" fill="var(--accent)"><title>seppia · DFlash2: pass 2, 9.14 ms, keeps 4.01 tokens on average</title></rect><text class="dlabel" x="306.1" y="126" text-anchor="middle" style="fill:var(--ground)">4.0</text><rect x="352.8" y="110" width="89.4" height="24" rx="3" fill="var(--accent)"><title>seppia · DFlash2: pass 3, 9.14 ms, keeps 4.01 tokens on average</title></rect><text class="dlabel" x="397.5" y="126" text-anchor="middle" style="fill:var(--ground)">4.0</text><rect x="444.2" y="110" width="89.4" height="24" rx="3" fill="var(--accent)"><title>seppia · DFlash2: pass 4, 9.14 ms, keeps 4.01 tokens on average</title></rect><text class="dlabel" x="488.9" y="126" text-anchor="middle" style="fill:var(--ground)">4.0</text><rect x="535.6" y="110" width="89.4" height="24" rx="3" fill="var(--accent)" opacity="0.35"><title>seppia · DFlash2: pass 5, 9.14 ms, keeps 4.01 tokens on average</title></rect></g>
+      <text class="dlabel" x="608" y="126" text-anchor="middle">17.5</text>
+      <text class="axis-t" x="162" y="156" text-anchor="end">llama.cpp · DFlash2 ×7</text>
+      <g clip-path="url(#why-clip)"><rect x="170.0" y="140" width="195.8" height="24" rx="3" fill="var(--muted)"><title>llama.cpp · DFlash2 ×7: pass 1, 19.78 ms, keeps 2.56 tokens on average</title></rect><text class="dlabel" x="267.9" y="156" text-anchor="middle" style="fill:var(--ground)">2.6</text><rect x="367.8" y="140" width="195.8" height="24" rx="3" fill="var(--muted)"><title>llama.cpp · DFlash2 ×7: pass 2, 19.78 ms, keeps 2.56 tokens on average</title></rect><text class="dlabel" x="465.7" y="156" text-anchor="middle" style="fill:var(--ground)">2.6</text><rect x="565.6" y="140" width="195.8" height="24" rx="3" fill="var(--muted)" opacity="0.35"><title>llama.cpp · DFlash2 ×7: pass 3, 19.78 ms, keeps 2.56 tokens on average</title></rect></g>
+      <text class="dlabel" x="608" y="156" text-anchor="middle">5.2</text>
+      <text class="axis-t" x="170" y="101" style="font-style:italic">with a drafter, each pass checks 8 positions; the number is tokens kept</text>
+      <text class="axis-t" x="170" y="182" text-anchor="middle">0 ms</text>
+      <text class="axis-t" x="270" y="182" text-anchor="middle">10 ms</text>
+      <text class="axis-t" x="370" y="182" text-anchor="middle">20 ms</text>
+      <text class="axis-t" x="470" y="182" text-anchor="middle">30 ms</text>
+      <text class="axis-t" x="570" y="182" text-anchor="middle">40 ms</text>
+      <text class="axis-t" x="16" y="204">2026-12-12 · 81 short-set requests per setup, temperature 0 · server logs · faded block: the pass running at 40 ms</text>
+    </svg>
+    <figcaption><b>Both drafting engines check 8 positions per round. seppia's round takes 9.14&nbsp;ms and keeps 4.0 tokens; llama.cpp's takes 19.78&nbsp;ms and keeps 2.6.</b> Each block is labelled with the tokens it keeps. Over 40&nbsp;ms that is 17.5 tokens against 5.2, the 3.4&times; of the bar chart above. <span class="chip m">meas</span></figcaption>
+  </figure>
+
+  <div class="tablebox">
+  <table>
+    <tr><th>Setup, short sets, temperature 0</th><th class="n">ms per pass</th><th class="n">positions checked per pass</th><th class="n">tokens kept per pass</th><th class="n">t/s</th></tr>
+    <tr><td>seppia &middot; none</td><td class="n">5.40</td><td class="n">1</td><td class="n">1</td><td class="n">185.3</td></tr>
+    <tr><td>seppia &middot; DFlash2, tree (fp8 KV)</td><td class="n">9.14</td><td class="n">8</td><td class="n">4.01</td><td class="n">438.8</td></tr>
+    <tr><td>seppia &middot; DFlash2, chain (seal2 KV, 524K)</td><td class="n">8.27</td><td class="n">up to 8</td><td class="n">3.47</td><td class="n">419.6</td></tr>
+    <tr><td>llama.cpp &middot; none</td><td class="n">8.87</td><td class="n">1</td><td class="n">1</td><td class="n">112.7</td></tr>
+    <tr><td>llama.cpp &middot; DFlash2, 7 drafts</td><td class="n">19.78</td><td class="n">7.9</td><td class="n">2.56</td><td class="n">129.5</td></tr>
+    <tr><td>llama.cpp &middot; DFlash2, 3 drafts (pick 5)</td><td class="n">15.66</td><td class="n">4.0</td><td class="n">2.29</td><td class="n">146.3</td></tr>
+    <tr><td>llama.cpp &middot; MTP, 2 drafts (pick 6)</td><td class="n">16.62</td><td class="n">3.0</td><td class="n">2.47</td><td class="n">148.4</td></tr>
+  </table>
+  </div>
+  <p style="font-size:14px"><b>How these were computed.</b> From the benchmark's server logs, taking the 81 requests per setup whose prompts were under 2,048 tokens: the 80 short-set and code requests, and the benchmark's 8-token warm-up. They come within 0.6% of the benchmark's "short sets + code" speeds, all slightly lower (438.8 against 440.5 for seppia with DFlash2, 129.5 against 129.6 for llama.cpp). Every round keeps the drafted tokens it accepted plus one of its own, so rounds = tokens &minus; 1 &minus; accepted drafts, per request; seppia's <code>accept=</code> counts only the drafted ones (<code>src/models/qwen4/spec.cpp:741</code> and <code>:769</code>, <code>src/core/perf.cpp:69</code>). Time per round is decode time over rounds, so it includes the drafter <span class="chip d">der</span>.</p>
+
+  <figure>
+    <svg viewBox="0 0 640 214" role="img" aria-label="Chart of how llama.cpp's 129.5 tokens per second becomes seppia's 438.8, both with DFlash2 at temperature 0, short sets. A faster step multiplies by 1.64, to 212.8. A cheaper drafting round multiplies by 1.32, to 280.1. More tokens kept per round multiplies by 1.57, to 438.8, which is seppia's measured speed.">
+      <text class="dlabel" x="16" y="16">decode t/s, DFlash2, short sets, temperature 0 &mdash; each row adds one factor</text>
+      <g stroke="var(--line)" stroke-width="1"><line x1="204" y1="26" x2="204" y2="160"/><line x1="280" y1="26" x2="280" y2="160"/><line x1="356" y1="26" x2="356" y2="160"/><line x1="432" y1="26" x2="432" y2="160"/><line x1="508" y1="26" x2="508" y2="160"/><line x1="584" y1="26" x2="584" y2="160"/></g>
+      <text class="axis-t" x="196" y="47" text-anchor="end">llama.cpp · DFlash2 ×7</text>
+      <rect x="204" y="32" width="98.4" height="22" rx="3" fill="var(--muted)"><title>llama.cpp with DFlash2 at 7 drafts: 129.5 t/s</title></rect>
+      <text class="dlabel" x="308.4" y="47">129.5</text>
+      <text class="axis-t" x="196" y="80" text-anchor="end">× 1.64 faster step</text>
+      <rect x="204" y="65" width="96.4" height="22" rx="3" fill="var(--ground)"/>
+      <rect x="204" y="65" width="96.4" height="22" rx="3" fill="var(--muted)" opacity="0.4"><title>carried from the row above: 129.5 t/s</title></rect>
+      <rect x="302.4" y="65" width="63.3" height="22" rx="3" fill="var(--accent)"><title>Step 1: llama.cpp's 8.87 ms step at seppia's 5.40 ms: 129.5 × 1.643 = 212.8 t/s</title></rect>
+      <text class="dlabel" x="371.7" y="80">212.8</text>
+      <text class="axis-t" x="196" y="113" text-anchor="end">× 1.32 cheaper round</text>
+      <rect x="204" y="98" width="159.7" height="22" rx="3" fill="var(--ground)"/>
+      <rect x="204" y="98" width="159.7" height="22" rx="3" fill="var(--muted)" opacity="0.4"><title>carried from the row above: 212.8 t/s</title></rect>
+      <rect x="365.7" y="98" width="51.1" height="22" rx="3" fill="var(--accent)"><title>Step 2: a drafting round costing 1.69 steps, as in seppia, instead of 2.23: 212.8 × 1.317 = 280.1 t/s</title></rect>
+      <text class="dlabel" x="422.9" y="113">280.1</text>
+      <text class="axis-t" x="196" y="146" text-anchor="end">× 1.57 more tokens per round</text>
+      <rect x="204" y="131" width="210.9" height="22" rx="3" fill="var(--ground)"/>
+      <rect x="204" y="131" width="210.9" height="22" rx="3" fill="var(--muted)" opacity="0.4"><title>carried from the row above: 280.1 t/s</title></rect>
+      <rect x="416.9" y="131" width="120.6" height="22" rx="3" fill="var(--accent)"><title>Step 3: 4.01 tokens kept per round, as in seppia, instead of 2.56: 280.1 × 1.566 = 438.8 t/s, seppia with DFlash2</title></rect>
+      <text class="dlabel" x="543.5" y="146">438.8</text>
+      <text class="axis-t" x="204" y="176" text-anchor="middle">0</text>
+      <text class="axis-t" x="280" y="176" text-anchor="middle">100</text>
+      <text class="axis-t" x="356" y="176" text-anchor="middle">200</text>
+      <text class="axis-t" x="432" y="176" text-anchor="middle">300</text>
+      <text class="axis-t" x="508" y="176" text-anchor="middle">400</text>
+      <text class="axis-t" x="584" y="176" text-anchor="middle">500</text>
+      <text class="axis-t" x="16" y="204">2026-12-12 · factors from the server logs, 81 requests per setup · factors shown rounded</text>
+    </svg>
+    <figcaption><b>The 3.4&times; is three factors multiplied: a faster step, a cheaper round relative to that step, and more tokens kept per round.</b> By construction they multiply to seppia's measured 438.8&nbsp;t/s; what the chart shows is how much each one contributes, applied in this order. <span class="chip d">der</span></figcaption>
+  </figure>
+
+  <div class="tablebox">
+  <table>
+    <tr><th>Against llama.cpp with</th><th class="n">faster step</th><th class="n">cheaper round</th><th class="n">more tokens per round</th><th class="n">= seppia&rsquo;s speed &divide; llama.cpp&rsquo;s</th></tr>
+    <tr><td>DFlash2, 7 drafts</td><td class="n">1.64&times;</td><td class="n">1.32&times;</td><td class="n">1.57&times;</td><td class="n">3.39&times;</td></tr>
+    <tr><td>DFlash2, 3 drafts (pick 5)</td><td class="n">1.64&times;</td><td class="n">1.04&times;</td><td class="n">1.75&times;</td><td class="n">3.00&times;</td></tr>
+    <tr><td>MTP, 2 drafts (pick 6, its fastest)</td><td class="n">1.64&times;</td><td class="n">1.11&times;</td><td class="n">1.63&times;</td><td class="n">2.96&times;</td></tr>
+  </table>
+  </div>
+
+  <ul>
+    <li><b>A faster step, 1.64&times;.</b> seppia's forward pass is written for this model (<code>src/models/qwen4/</code>) and replayed as one CUDA graph (<code>decode_graph=ON</code> in every perf line). Its dense matrices are pre-packed for its 8-bit tensor-core kernels, and the GPU fetches each step's 16 n-gram rows straight from pinned RAM (<code>src/models/qwen4/kernels.cu:1685</code>). llama.cpp builds the model from its general-purpose operators; it can also replay CUDA graphs, and whether it did here was not checked. It keeps the n-gram table in RAM, because the table cannot fit on the card beside the other weights (<a href="#sB">Appendix B</a>), so the CPU looks up each token's rows and copies them to the GPU. llama.cpp was not profiled here, so which of these differences, or others, account for its extra 3.5&nbsp;ms per token is not known.</li>
+    <li><b>A cheaper round, 1.32&times;</b> (1.04&ndash;1.11&times; against llama.cpp's shorter rounds). Checking 8 positions costs more than one step: different positions pick different experts, so more expert weights are read, and the drafter runs too. seppia's 8-position round cost 1.69 steps. llama.cpp's cost 2.23 steps for 8 positions, 1.77 for 4 and 1.87 for 3. seppia's expert kernels first reduce a round's 64 expert picks to a list of distinct experts, then read each one once for all the positions that chose it (<code>src/kernels/moe/up.cu:244</code>, <code>down.cu:458</code>); whether llama.cpp's kernels also read each chosen expert once was not checked. seppia holds DFlash2 in 8- and 4-bit form (306&nbsp;MB) and reads 0.27&ndash;0.61&nbsp;GB of drafter and output-layer weights per round: 0.3&ndash;0.7&nbsp;ms at full bandwidth, 3&ndash;7% of the round <span class="chip d">der</span>.</li>
+    <li><b>More tokens per round, 1.57&times;</b> against DFlash2 at 7 drafts, for two reasons. seppia lays out its 8 positions (the last token and 7 guesses) as a tree, expanding the likeliest guesses first; each guess can branch into up to 4 alternatives for the next token (<code>src/models/qwen4/spec.cpp:484</code>, <code>tree_spec.h:8</code>), so a wrong first guess can be saved by a second one. llama.cpp checks a single chain. And seppia feeds DFlash2 the input it was trained on (<a href="#s09-llama">&sect;09</a>). In chain mode, which seppia falls back to with seal2 KV, it still kept 3.47 tokens per round against llama.cpp's 2.56: 1.36&times; without the tree, in line with the pull request's "a quarter slower" (&sect;09). The tree adds about 1.16&times;. Both figures are rough: the chain run is a single run with seal2 KV, which also stores the cache more coarsely, and the two engines quantize the drafter differently <span class="chip d">der</span> <span class="chip u">n=1</span>. Against the 3-draft and MTP setups (1.75&times; and 1.63&times;), most of the gap is that llama.cpp proposes only 3 or 2 tokens per round.</li>
+  </ul>
+
+  <p><b>How much of the bandwidth a drafting round uses.</b> Each 9.14&nbsp;ms round reads the dense weights and state once (2.2&nbsp;GB), the drafter (0.27&ndash;0.61&nbsp;GB) and the experts its 8 positions chose. That is 8 to 64 distinct experts per layer, 0.55&ndash;4.36&nbsp;GB. A round therefore reads 3.0&ndash;7.2&nbsp;GB, 35&ndash;84% of the rated 936&nbsp;GB/s. If the positions chose experts independently, 57 distinct experts per layer, it reads 6.4&ndash;6.7&nbsp;GB: 75&ndash;79% <span class="chip d">der</span>. The logs do not record the real overlap, so the range is as close as this page can get.</p>
 
   <h3 id="s06-long">Long prompts</h3>
   <p>The same benchmark's long-context windows: a prompt of about the window's size (2,055, 29,380 and 242,523 tokens) is read, then a short answer is written. Each cell is reading speed / writing speed in t/s; the 224K window is a single run <span class="chip u">n=1</span>.</p>
@@ -1333,7 +1477,7 @@ call &quot;%~dp0qwen4.bat&quot; %CTX% %PICK%</pre>
 
   <h3 id="s09-llama">llama.cpp: yes, it runs DFlash2, but slower</h3>
   <p>llama.cpp b13171 accepts 13 speculative types: <code>none</code>, <code>draft-simple</code>, <code>draft-eagle3</code>, <code>draft-mtp</code>, <code>draft-dflash</code>, <code>draft-dspark</code>, <code>draft-dflash2</code>, <code>draft-lilicorr</code> and five model-free <code>ngram-*</code> types. For Qwen4 only <code>draft-mtp</code>, <code>draft-dflash2</code> (or <code>draft-dflash</code>, which detects the same file) and the n-gram types apply; no EAGLE-3, DSpark or LiliCorr draft exists for this model.</p>
-  <p><b>Why llama.cpp's DFlash2 underperforms.</b> b13171 feeds the drafter an average of the model's four internal residual streams. An open pull request (<a href="https://github.com/ggml-org/llama.cpp/pull/33879">#33879</a>) says RadixArk's drafter was trained on a different stream and that the average makes it "a quarter slower"; another (<a href="https://github.com/ggml-org/llama.cpp/pull/33695">#33695</a>) adds the right stream. seppia already reads that stream. Here, at 7 drafts, llama.cpp kept <span class="num">21.9</span>% of DFlash2's drafted tokens (2.52 tokens per check, against 2.47 for MTP at 2 drafts). At 3 drafts each it kept 42.6% for DFlash2 against 63.5% for MTP <span class="chip m">meas</span>.</p>
+  <p><b>Why llama.cpp's DFlash2 underperforms.</b> b13171 feeds the drafter an average of the model's four internal residual streams. An open pull request (<a href="https://github.com/ggml-org/llama.cpp/pull/33879">#33879</a>) says RadixArk's drafter was trained on a different stream and that the average makes it "a quarter slower"; another (<a href="https://github.com/ggml-org/llama.cpp/pull/33695">#33695</a>) adds the right stream. seppia already reads that stream. Here, at 7 drafts, llama.cpp kept <span class="num">21.9</span>% of DFlash2's drafted tokens (2.52 tokens per check, against 2.47 for MTP at 2 drafts). At 3 drafts each it kept 42.6% for DFlash2 against 63.5% for MTP <span class="chip m">meas</span>. These cover every request of each run; <a href="#s06-why">&sect;06</a> uses only the prompts under 2,048 tokens, where DFlash2 at 7 drafts kept 22.5%, 2.56 tokens per round.</p>
 </section>
 
 <section id="s10">
@@ -1385,6 +1529,7 @@ call &quot;%~dp0qwen4.bat&quot; %CTX% %PICK%</pre>
     <li id="corr-4"><b>2026-12-12 · "Picks 1 and 2 use seppia's best drafter".</b> seppia's own default for Qwen4 is <code>hybrid</code> (DFlash2 plus suffix copying), but the launcher names <code>dflash2</code>, which has no suffix drafting. Measured against each other, the two were within noise on the benchmark; the copy-heavy edit test decided it: 68&ndash;75% faster on rewrites, against 8&ndash;11% slower on new code. <a href="#s06-drafters">&sect;06</a></li>
     <li id="corr-5"><b>2026-12-12 · "One image token per 40&times;40 pixels".</b> The set-up notes said so. The vision file's own metadata says 16-pixel patches merged 2&times;2, so one token covers 32&times;32 pixels, and llama.cpp's 2,060 tokens for a 1920&times;1080 image agrees. <a href="#s11">&sect;11</a></li>
     <li id="corr-6"><b>2026-12-12 · "Parking does not fit beside the n-gram table".</b> The set-up notes concluded this from <code>tier_host_disabled</code> in the log. That message only means seppia's <i>automatic</i> size could not be pinned: it fills seppia's pin limit of half the RAM, and Windows pinned at most 47.4% of RAM here. A fixed 3&nbsp;GB allocated and worked. <a href="#s08">&sect;08</a></li>
+    <li id="corr-7"><b>2026-12-12 · "The log must show <code>PLE io=ram</code>".</b> This page and the launcher said to check for that line after every start. It, or the failure line, appeared in every log file here, but a real pi session started from <code>run.bat</code> in a console window showed neither: while seppia loads, its loading display turns off the echo of its log lines (<code>src/cli/hud.cpp:553</code>). That display runs only when the output is a console and <code>--no-banner</code> is not given (<code>src/cli/serve.cpp:145</code>); the benchmark passed <code>--no-banner</code>. The reliable check is the warning seppia repeats after every answer when the pin failed: 107 times in 107 answers in the unpinned run <span class="chip m">meas</span>. <a href="#s05">&sect;05</a></li>
   </ol>
 
   <div class="retraction">
@@ -1433,7 +1578,9 @@ call &quot;%~dp0qwen4.bat&quot; %CTX% %PICK%</pre>
     <li><b>fp8 contexts between 262K and 524K.</b> By arithmetic, about 400K might fit in video memory (2,168&nbsp;MiB was still free at 245K). Not tried.</li>
     <li><b>seppia built with CUDA 13.4 or newer</b>, which turns on its L2 cache hints. It needs a newer toolkit, and maybe a newer driver.</li>
     <li><b>seppia's other KV formats</b> (seal3, seal4 and others), and llama.cpp's drafter lengths beyond 2, 3 and 7.</li>
-    <li><b>Long agent sessions in pi itself.</b> The context-fill script imitates pi's requests; a real multi-hour session with compaction was not timed.</li>
+    <li><b>Long agent sessions in pi itself.</b> The context-fill script imitates pi's requests; a real multi-hour session with compaction was not timed. One real session was seen, on the current build (<code>15e2794</code> with the page-file patch, run.bat's settings): four answers of 154 to 48,617 tokens, at contexts from 11K to 130K, decoded at 179&ndash;296&nbsp;t/s. Its rounds took 12.8&ndash;13.3&nbsp;ms in the three long answers (13.6 in the short one), against 9.5&ndash;10.4 in the benchmark and context-fill runs with the same drafter and temperature. The card sat at its 350&nbsp;W limit with the core at 1,800&ndash;1,815&nbsp;MHz, but the benchmark ran clock-limited too: it read 1,755&nbsp;MHz as the 9.5&nbsp;ms run ended, so the clock alone does not explain it. On <code>15e2794</code>, DFlash2 rounds at temperature 0 were not slower (9.05 against 9.14&nbsp;ms). Hybrid's wide suffix rounds, which check 16&ndash;128 positions, are another candidate <span class="chip m">meas</span>. Which of these explains the slower rounds was not measured.</li>
+    <li><b>Where llama.cpp's step time goes.</b> By the file's tensor sizes it reads the same 2.74&nbsp;GB per token as seppia, but takes 8.87&nbsp;ms against 5.40; it was not profiled, so <a href="#s06-why">&sect;06</a> names seppia's techniques without dividing the gap among them.</li>
+    <li><b>How many distinct experts a drafting round reads.</b> It sets a round's share of the memory bandwidth, anywhere from 35% to 84% here; no log records it.</li>
   </ul>
 </section>
 
