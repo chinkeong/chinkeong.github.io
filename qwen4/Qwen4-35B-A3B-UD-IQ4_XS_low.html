@@ -1,0 +1,1706 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Deep Aquarium</title>
+<style>
+  html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: #04223c; }
+  canvas { display: block; }
+</style>
+</head>
+<body>
+<canvas id="tank"></canvas>
+<script>
+'use strict';
+/* ==========================================================================
+   ANIMATED DEEP-OCEAN AQUARIUM
+   Everything below is tunable from this one CONFIG object.
+   ========================================================================== */
+const CONFIG = {
+  // ---- creature counts ----
+  tropicalFishCount: 4,      // oval striped fish, steady gliding
+  angelfishCount: 3,         // tall diamond fish, sinusoidal bobbing
+  schoolFishCount: 16,       // tiny schooling fish (>= 8)
+  clownfishCount: 2,         // bonus: anemone fish dashing around the anemone
+  jellyfishCount: 4,         // pulsing translucent drifters
+  crabCount: 2,
+  lobsterCount: 1,
+  starfishCount: 2,
+  seahorseCount: 1,
+  turtleCount: 1,
+  seaweedCount: 6,
+  // ---- global tuning ----
+  speedMultiplier: 1.0,      // scales the motion of every creature
+  bubbleSpawnIntervalMs: 320,// ms between bubble spawns
+  maxBubbles: 60,            // hard cap on simultaneous bubbles
+  dayNightCycleSeconds: 150, // 0 disables the day/night cycle
+  // ---- atmosphere ----
+  lightRayCount: 6,
+  moteCount: 70,
+};
+
+/* ------------------------------ utilities ------------------------------ */
+const TAU = Math.PI * 2;
+const rand = (a, b) => a + Math.random() * (b - a);
+const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
+const lerp = (a, b, t) => a + (b - a) * t;
+const wrapAngle = a => ((a + Math.PI) % TAU + TAU) % TAU - Math.PI;
+
+const canvas = document.getElementById('tank');
+const ctx = canvas.getContext('2d');
+
+let W = 0, H = 0, DPR = 1;
+let time = 0;                 // global clock (seconds)
+let dayF = 1;                 // 1 = full day, 0 = full night
+let nightA = 0;               // 0 = full day, 1 = full night
+
+let waterGrad = null, vignette = null, rayGrad = null;
+let sandCanvas = null, sandCtx = null;
+
+const FLOOR_STEP = 8;
+let floorPts = [];
+
+function groundY(x) {
+  const i = clamp(Math.round(x / FLOOR_STEP), 0, floorPts.length - 1);
+  return floorPts[i];
+}
+
+/* ------------------------------ world state ---------------------------- */
+let tropicals = [], angels = [], school = null, clowns = [];
+let jellies = [], crabs = [], lobsters = [], starfish = [];
+let seahorses = [], turtles = [], bubbles = [], motes = [], rays = [];
+let seaweeds = [], corals = [], anemone = null, chest = null, rocks = [], shells = [];
+
+const TROP_PALS = [
+  { body: '#ff9f2e', stripe: '#e0641c', belly: '#ffd85e', fin: '#ffb84d' },
+  { body: '#ffd23f', stripe: '#eda23a', belly: '#fff0b0', fin: '#ffe08a' },
+  { body: '#ff7b54', stripe: '#d94f3d', belly: '#ffc09a', fin: '#ff9d7e' },
+];
+const JELLY_COLS = [[255, 150, 200], [150, 225, 255], [200, 160, 255], [160, 255, 225]];
+const SCHOOL_COLS = ['#9fc9e2', '#b8d9ec', '#8fb9d9', '#aacfe0'];
+const SEAWEED_COLS = ['#2e7d4f', '#3a8f5c', '#256b45', '#43a06a', '#2f855a', '#1f6e43', '#37946a'];
+function lighten(hex, f) {
+  const n = parseInt(hex.slice(1), 16);
+  const r = Math.min(255, (n >> 16) + f);
+  const g = Math.min(255, ((n >> 8) & 255) + f);
+  const b = Math.min(255, (n & 255) + f);
+  return `rgb(${r},${g},${b})`;
+}
+
+/* --------------------------- layout / resizing -------------------------- */
+function buildFloor() {
+  floorPts.length = 0;
+  const top = H * 0.86;
+  const n = Math.ceil(W / FLOOR_STEP) + 2;
+  for (let i = 0; i <= n; i++) {
+    const x = i * FLOOR_STEP;
+    floorPts.push(
+      top +
+      Math.sin(x * 0.006 + 1.3) * 10 +
+      Math.sin(x * 0.017 + 0.5) * 5 +
+      Math.sin(x * 0.0023) * 13
+    );
+  }
+}
+
+function computeGradients() {
+  waterGrad = ctx.createLinearGradient(0, 0, 0, H);
+  waterGrad.addColorStop(0.00, '#052743');
+  waterGrad.addColorStop(0.45, '#0a5670');
+  waterGrad.addColorStop(1.00, '#158a97');
+
+  rayGrad = ctx.createLinearGradient(0, 0, 0, H * 0.8);
+  rayGrad.addColorStop(0, 'rgba(200,232,255,0.55)');
+  rayGrad.addColorStop(0.6, 'rgba(200,232,255,0.16)');
+  rayGrad.addColorStop(1, 'rgba(200,232,255,0)');
+
+  vignette = ctx.createRadialGradient(W / 2, H * 0.42, Math.min(W, H) * 0.35, W / 2, H * 0.5, Math.max(W, H) * 0.78);
+  vignette.addColorStop(0, 'rgba(0,0,0,0)');
+  vignette.addColorStop(1, 'rgba(2,8,18,0.42)');
+}
+
+/* Static sea-floor furniture: rocks and shells are baked into an
+   offscreen canvas once per resize so the frame loop stays cheap. */
+function placeDecor() {
+  const j = () => rand(-W * 0.015, W * 0.015);
+
+  rocks = [
+    { x: W * 0.10 + j(), r: rand(24, 30) },
+    { x: W * 0.47 + j(), r: rand(15, 20) },
+    { x: W * 0.94 + j(), r: rand(26, 34) },
+  ];
+  for (const rk of rocks) {
+    rk.y = groundY(rk.x) + rk.r * 0.18;
+    rk.ry = rk.r * 0.62;
+    rk.blob = [];
+    for (let i = 0; i < 10; i++) rk.blob.push(0.78 + Math.random() * 0.44);
+    rk.shade = rand(0.85, 1.1);
+  }
+
+  shells = [];
+  const shellSpots = [0.18, 0.30, 0.55, 0.68, 0.83];
+  for (let i = 0; i < shellSpots.length; i++) {
+    const x = W * shellSpots[i] + rand(-W * 0.02, W * 0.02);
+    shells.push({
+      x, y: groundY(x) + rand(3, 9),
+      type: i % 3,                       // 0 conch, 1 scallop, 2 cowrie
+      s: rand(8, 13),
+      rot: rand(-0.35, 0.35),
+      tint: [
+        ['#e9cdb2', '#c9a184'], ['#e8b7a0', '#cf8f78'], ['#d9c7e8', '#b09cc9'],
+        ['#ead9b8', '#cbb488'], ['#e3cfa9', '#c2a678']
+      ][i % 5],
+    });
+  }
+
+  corals = [];
+  corals.push(makeBranchCoral(W * 0.24 + j(), ['#9c4150', '#c25a63', '#e07a72', '#f79d84'], rand(60, 80)));
+  corals.push(makeBranchCoral(W * 0.62 + j(), ['#8a4a2c', '#b56a3a', '#d98e4e', '#f2b06a'], rand(55, 75)));
+  corals.push({ type: 'brain', x: W * 0.755 + j(), rx: rand(30, 38), ry: rand(20, 26), ph: rand(0, TAU) });
+
+  anemone = { x: W * 0.365 + j(), y: 0, tents: [] };
+  anemone.y = groundY(anemone.x);
+  const aCols = [['#ff8fae', '#ffc1d4'], ['#ffb26b', '#ffd9ae'], ['#f06fa8', '#ffa8cd'], ['#7fd8b0', '#b8ecd6'], ['#e88fb0', '#f7c3d8']];
+  const nT = 22;
+  for (let i = 0; i < nT; i++) {
+    const c = aCols[i % aCols.length];
+    anemone.tents.push({
+      bx: (i / (nT - 1) - 0.5) * 34,
+      len: rand(26, 44),
+      ph: rand(0, TAU),
+      col: c[0], tip: c[1],
+    });
+  }
+
+  seaweeds = [];
+  const nS = CONFIG.seaweedCount;
+  for (let i = 0; i < nS; i++) {
+    const x = W * (0.05 + 0.9 * (nS === 1 ? 0.5 : i / (nS - 1))) + rand(-W * 0.02, W * 0.02);
+    const col = SEAWEED_COLS[i % SEAWEED_COLS.length];
+    seaweeds.push({
+      x, h: rand(H * 0.16, H * 0.34),
+      col, lcol: lighten(col, 46),
+      ph: rand(0, TAU), w: rand(3.5, 6.5), segs: 9,
+    });
+  }
+
+  chest = { x: W * 0.855 + j(), y: 0 };
+  chest.y = groundY(chest.x);
+
+  // starfish: first rests on the big left rock, others on the sand
+  for (let i = 0; i < starfish.length; i++) {
+    const st = starfish[i];
+    if (i === 0 && rocks.length) {
+      st.x = rocks[0].x + rocks[0].r * 0.15;
+      st.lift = rocks[0].ry * 1.55;
+    } else {
+      st.x = W * (0.52 + 0.16 * i) + j();
+      st.lift = -2;
+    }
+  }
+}
+
+function makeBranchCoral(x, cols, h) {
+  const segs = [];
+  (function grow(x0, y0, ang, len, w, depth) {
+    const x2 = x0 + Math.cos(ang) * len;
+    const y2 = y0 + Math.sin(ang) * len;
+    segs.push({ x1: x0, y1: y0, x2, y2: y2, w: Math.max(1.5, w), col: cols[Math.min(depth, cols.length - 1)] });
+    if (depth < 3) {
+      grow(x2, y2, ang - rand(0.25, 0.55), len * 0.72, w * 0.7, depth + 1);
+      grow(x2, y2, ang + rand(0.25, 0.55), len * 0.72, w * 0.7, depth + 1);
+      if (Math.random() < 0.55) grow(x2, y2, ang + rand(-0.15, 0.15), len * 0.6, w * 0.6, depth + 1);
+    }
+  })(x, groundY(x) + 4, -Math.PI / 2 + rand(-0.2, 0.2), h * 0.42, h * 0.12, 0);
+  return { type: 'branch', x, segs, ph: rand(0, TAU) };
+}
+
+function bakeSand() {
+  sandCanvas = document.createElement('canvas');
+  sandCanvas.width = Math.max(1, Math.round(W * DPR));
+  sandCanvas.height = Math.max(1, Math.round(H * DPR));
+  sandCtx = sandCanvas.getContext('2d');
+  sandCtx.setTransform(DPR, 0, 0, DPR, 0, 0);
+
+  // sand body
+  const g = sandCtx.createLinearGradient(0, H * 0.8, 0, H);
+  g.addColorStop(0, '#dcbd8d');
+  g.addColorStop(0.5, '#c9a26f');
+  g.addColorStop(1, '#a37a4c');
+  sandCtx.fillStyle = g;
+  sandCtx.beginPath();
+  sandCtx.moveTo(-6, H + 6);
+  for (let i = 0; i < floorPts.length; i++) sandCtx.lineTo(i * FLOOR_STEP, floorPts[i]);
+  sandCtx.lineTo(W + 6, H + 6);
+  sandCtx.closePath();
+  sandCtx.fill();
+
+  // speckles
+  const nSpeck = Math.floor(W / 5);
+  for (let i = 0; i < nSpeck; i++) {
+    const x = Math.random() * W;
+    const y = groundY(x) + 4 + Math.random() * Math.max(4, H - groundY(x) - 4);
+    sandCtx.fillStyle = Math.random() < 0.5 ? 'rgba(120,85,50,0.25)' : 'rgba(255,235,200,0.20)';
+    sandCtx.fillRect(x, y, rand(1, 2.2), rand(1, 1.8));
+  }
+
+  // pebbles
+  const nPeb = Math.floor(W / 26);
+  for (let i = 0; i < nPeb; i++) {
+    const x = Math.random() * W;
+    const y = groundY(x) + rand(3, Math.max(6, H - groundY(x) - 3));
+    sandCtx.save();
+    sandCtx.translate(x, y);
+    sandCtx.rotate(rand(-0.5, 0.5));
+    const shade = 0.75 + Math.random() * 0.5;
+    sandCtx.fillStyle = `rgba(${Math.round(150 * shade)},${Math.round(130 * shade)},${Math.round(105 * shade)},0.9)`;
+    sandCtx.beginPath();
+    sandCtx.ellipse(0, 0, rand(2.5, 6.5), rand(1.8, 4), 0, 0, TAU);
+    sandCtx.fill();
+    sandCtx.restore();
+  }
+
+  // rocks
+  for (const rk of rocks) {
+    sandCtx.save();
+    sandCtx.translate(rk.x, rk.y);
+    const sh = rk.shade;
+    sandCtx.beginPath();
+    const n = rk.blob.length;
+    for (let i = 0; i <= n; i++) {
+      const a = (i % n) / n * TAU;
+      const rr = rk.r * rk.blob[i % n];
+      const px = Math.cos(a) * rr;
+      const py = Math.sin(a) * rr * 0.62;
+      if (i === 0) sandCtx.moveTo(px, py); else sandCtx.lineTo(px, py);
+    }
+    sandCtx.closePath();
+    const rg = sandCtx.createLinearGradient(0, -rk.r * 0.7, 0, rk.r * 0.5);
+    rg.addColorStop(0, `rgb(${Math.round(122 * sh)},${Math.round(126 * sh)},${Math.round(130 * sh)})`);
+    rg.addColorStop(1, `rgb(${Math.round(70 * sh)},${Math.round(74 * sh)},${Math.round(80 * sh)})`);
+    sandCtx.fillStyle = rg;
+    sandCtx.fill();
+    sandCtx.strokeStyle = 'rgba(20,25,30,0.35)';
+    sandCtx.lineWidth = 1.5;
+    sandCtx.stroke();
+    // top highlight
+    sandCtx.beginPath();
+    sandCtx.ellipse(-rk.r * 0.2, -rk.r * 0.3, rk.r * 0.45, rk.r * 0.2, -0.3, 0, TAU);
+    sandCtx.fillStyle = 'rgba(255,255,255,0.10)';
+    sandCtx.fill();
+    sandCtx.restore();
+  }
+
+  // shells
+  for (const s of shells) drawShell(s);
+}
+
+function drawShell(s) {
+  const c = sandCtx;
+  c.save();
+  c.translate(s.x, s.y);
+  c.rotate(s.rot);
+  const r = s.s;
+  if (s.type === 0) {
+    // spiral conch
+    c.fillStyle = s.tint[0];
+    c.strokeStyle = s.tint[1];
+    c.lineWidth = 1.2;
+    c.beginPath(); // body whorl
+    c.ellipse(r * 0.15, 0, r, r * 0.62, -0.25, 0, TAU);
+    c.fill(); c.stroke();
+    c.beginPath(); // spire
+    c.moveTo(-r * 0.55, -r * 0.25);
+    c.lineTo(-r * 1.45, -r * 0.95);
+    c.lineTo(-r * 0.45, -r * 0.6);
+    c.closePath();
+    c.fill(); c.stroke();
+    c.beginPath(); // siphon
+    c.moveTo(r * 0.85, r * 0.1);
+    c.lineTo(r * 1.4, r * 0.5);
+    c.lineTo(r * 0.7, r * 0.42);
+    c.closePath();
+    c.fill();
+    c.beginPath(); // growth lines
+    c.ellipse(r * 0.15, 0, r * 0.62, r * 0.38, -0.25, 0, TAU);
+    c.stroke();
+    c.beginPath();
+    c.ellipse(r * 0.15, 0, r * 0.3, r * 0.18, -0.25, 0, TAU);
+    c.stroke();
+  } else if (s.type === 1) {
+    // scallop fan
+    c.fillStyle = s.tint[0];
+    c.strokeStyle = s.tint[1];
+    c.lineWidth = 1.1;
+    const hy = r * 0.55;
+    c.beginPath();
+    c.moveTo(0, hy);
+    c.arc(0, hy, r * 1.15, -2.62, -0.52);
+    c.closePath();
+    c.fill(); c.stroke();
+    for (let k = 0; k <= 5; k++) {
+      const a = -2.62 + (k / 5) * 2.1;
+      c.beginPath();
+      c.moveTo(0, hy);
+      c.lineTo(Math.cos(a) * r * 1.12, hy + Math.sin(a) * r * 1.12);
+      c.stroke();
+    }
+    c.beginPath(); // hinge ears
+    c.moveTo(-r * 0.28, hy); c.lineTo(-r * 0.05, hy - r * 0.22); c.lineTo(r * 0.05, hy);
+    c.moveTo(r * 0.28, hy); c.lineTo(r * 0.05, hy - r * 0.22);
+    c.stroke();
+  } else {
+    // cowrie
+    c.fillStyle = s.tint[0];
+    c.strokeStyle = s.tint[1];
+    c.lineWidth = 1.1;
+    c.beginPath();
+    c.ellipse(0, 0, r * 0.85, r * 0.55, 0.2, 0, TAU);
+    c.fill(); c.stroke();
+    c.beginPath(); // aperture
+    c.moveTo(-r * 0.6, r * 0.18);
+    c.quadraticCurveTo(0, r * 0.42, r * 0.62, r * 0.05);
+    c.stroke();
+    for (let k = 0; k < 5; k++) { // teeth
+      const t = k / 4;
+      const x = lerp(-r * 0.45, r * 0.45, t);
+      const y = lerp(r * 0.24, r * 0.16, t) + Math.sin(t * Math.PI) * r * 0.1;
+      c.beginPath(); c.moveTo(x, y); c.lineTo(x, y + r * 0.16); c.stroke();
+    }
+    c.beginPath(); // gloss
+    c.ellipse(-r * 0.2, -r * 0.2, r * 0.34, r * 0.14, 0.3, 0, TAU);
+    c.fillStyle = 'rgba(255,255,255,0.35)';
+    c.fill();
+  }
+  c.restore();
+}
+
+/* ------------------------------ creatures ------------------------------- */
+function initCreatures() {
+  tropicals = [];
+  for (let i = 0; i < CONFIG.tropicalFishCount; i++) {
+    const y = rand(H * 0.25, H * 0.6);
+    tropicals.push({
+      x: W * (0.12 + 0.76 * (i + 0.5) / CONFIG.tropicalFishCount) + rand(-30, 30),
+      baseY: y, y,
+      dir: Math.random() < 0.5 ? -1 : 1, flip: 1,
+      speed: rand(42, 66), s: rand(15, 22),
+      phase: rand(0, TAU), wagF: rand(6, 9),
+      huePick: Math.floor(rand(0, TROP_PALS.length)),
+      drift: rand(0, TAU),
+    });
+    const f = tropicals[tropicals.length - 1];
+    f.flip = f.dir;
+  }
+
+  angels = [];
+  for (let i = 0; i < CONFIG.angelfishCount; i++) {
+    const y = rand(H * 0.28, H * 0.6);
+    const s = rand(19, 26);
+    const f = {
+      x: W * (0.2 + 0.6 * (i + 0.5) / Math.max(1, CONFIG.angelfishCount)) + rand(-30, 30),
+      baseY: y, y,
+      dir: Math.random() < 0.5 ? -1 : 1, flip: 1,
+      speed: rand(24, 36), s,
+      phase: rand(0, TAU),
+      bobAmp: s * rand(0.8, 1.1), bobF: rand(0.9, 1.3),
+      drift: rand(0, TAU),
+    };
+    f.flip = f.dir = Math.random() < 0.5 ? -1 : 1;
+    f.baseY = y; f.y = y;
+    angels.push(f);
+  }
+
+  school = {
+    cx: W * 0.5, cy: H * 0.38,
+    heading: rand(0, TAU),
+    fish: [],
+  };
+  for (let i = 0; i < CONFIG.schoolFishCount; i++) {
+    const ox = rand(-75, 75), oy = rand(-48, 48);
+    school.fish.push({
+      ox, oy,
+      x: school.cx + ox, y: school.cy + oy, px: school.cx + ox, py: school.cy + oy,
+      jx: rand(0, TAU), jy: rand(0, TAU), jf: rand(0.7, 1.7),
+      col: SCHOOL_COLS[i % SCHOOL_COLS.length],
+      sz: rand(0.85, 1.25),
+    });
+  }
+
+  clowns = [];
+  for (let i = 0; i < CONFIG.clownfishCount; i++) {
+    clowns.push({
+      off: rand(-34, 34), ph: rand(0, TAU), s: rand(9, 12),
+      x: anemone.x, y: anemone.y - 30, px: anemone.x, dir: 1, flip: 1,
+    });
+  }
+
+  jellies = [];
+  for (let i = 0; i < CONFIG.jellyfishCount; i++) {
+    const r = rand(20, 33);
+    const col = JELLY_COLS[i % JELLY_COLS.length];
+    const cs = col.join(',');
+    const j = {
+      x: rand(W * 0.1, W * 0.9), y: rand(H * 0.12, H * 0.42),
+      r, vy: 0, phase: rand(0, TAU), rate: rand(1.5, 2.3),
+      drift: rand(6, 14), seed: rand(0, TAU),
+      tentN: 6, col: cs,
+    };
+    const g = ctx.createRadialGradient(0, -r * 0.25, r * 0.1, 0, -r * 0.2, r * 1.25);
+    g.addColorStop(0, `rgba(${cs},0.72)`);
+    g.addColorStop(0.7, `rgba(${cs},0.26)`);
+    g.addColorStop(1, `rgba(${cs},0.04)`);
+    j.grad = g;
+    const gg = ctx.createRadialGradient(0, 0, 0, 0, 0, r * 2.1);
+    gg.addColorStop(0, `rgba(${cs},0.5)`);
+    gg.addColorStop(1, `rgba(${cs},0)`);
+    j.glow = gg;
+    jellies.push(j);
+  }
+
+  crabs = [];
+  for (let i = 0; i < CONFIG.crabCount; i++) {
+    crabs.push({
+      x: W * (0.25 + 0.5 * (i + 0.5) / Math.max(1, CONFIG.crabCount)) + rand(-40, 40),
+      dir: Math.random() < 0.5 ? -1 : 1,
+      state: 'idle', t: rand(0.5, 2.5), vx: 0, sp: rand(60, 95),
+      legPhase: 0, s: rand(13, 17),
+    });
+  }
+
+  lobsters = [];
+  for (let i = 0; i < CONFIG.lobsterCount; i++) {
+    lobsters.push({
+      x: W * 0.68 + rand(-50, 50), dir: 1,
+      state: 'walk', t: rand(2, 4), raise: 0, s: rand(19, 23), walk: 0,
+    });
+  }
+
+  starfish = [];
+  const stCols = ['#c0854e', '#a75d3f', '#8f6b8f'];
+  for (let i = 0; i < CONFIG.starfishCount; i++) {
+    const dots = [];
+    for (let k = 0; k < 14; k++) dots.push([rand(0, TAU), rand(0.15, 0.75)]);
+    starfish.push({
+      x: W * rand(0.3, 0.7), lift: 0,
+      R: rand(12, 17), rot: rand(0, TAU),
+      col: stCols[i % stCols.length], dots,
+    });
+  }
+  // assign floor placement now that decor exists
+  for (let i = 0; i < starfish.length; i++) {
+    const st = starfish[i];
+    if (i === 0 && rocks.length) { st.x = rocks[0].x + rocks[0].r * 0.15; st.lift = rocks[0].ry * 1.55; }
+    else { st.x = W * (0.52 + 0.16 * i); st.lift = -2; }
+  }
+
+  seahorses = [];
+  for (let i = 0; i < CONFIG.seahorseCount; i++) {
+    const off = rand(34, 55) * (Math.random() < 0.5 ? -1 : 1);
+    const sh = {
+      anchorOff: off, x: anemone.x + off,
+      baseY: groundY(anemone.x + off) - 85,
+      ph: rand(0, TAU), face: off > 0 ? -1 : 1,
+      shape: buildSeahorseShape(),
+    };
+    sh.baseY = groundY(sh.x) - 85;
+    seahorses.push(sh);
+  }
+
+  turtles = [];
+  for (let i = 0; i < CONFIG.turtleCount; i++) {
+    turtles.push({
+      x: W * 0.35, y: H * 0.32,
+      heading: rand(-0.35, 0.35),
+      speed: rand(24, 30),
+      phase: rand(0, TAU), phase2: rand(0, TAU),
+    });
+  }
+
+  bubbles = [];
+  motes = [];
+  for (let i = 0; i < CONFIG.moteCount; i++) {
+    motes.push({
+      x: rand(0, W), y: rand(0, H),
+      vx: rand(-4, 4), vy: rand(-3, 3),
+      r: rand(0.6, 1.7), a: rand(0.06, 0.18),
+    });
+  }
+
+  rays = [];
+  for (let i = 0; i < CONFIG.lightRayCount; i++) {
+    const topW = rand(18, 44);
+    rays.push({
+      fx: (i + 0.5) / CONFIG.lightRayCount + rand(-0.04, 0.04),
+      tilt: rand(0.5, 1.3) * (Math.random() < 0.5 ? -1 : 1),
+      topW, botW: topW * rand(2.6, 3.6),
+      spd: rand(0.5, 1.1), ph: rand(0, TAU),
+    });
+  }
+}
+
+function buildSeahorseShape() {
+  const pts = [], wds = [];
+  const main = [[16, -15], [10, -21], [2, -23], [-5, -18], [-9, -9], [-8, 1], [-4, 9], [1, 14]];
+  const mw = [2.2, 5.5, 7, 8, 8.5, 7.5, 6, 4.6];
+  for (let i = 0; i < main.length; i++) { pts.push(main[i]); wds.push(mw[i]); }
+  // curled tail: spiral around (4,19)
+  const cx = 4, cy = 19, r0 = 7.05, r1 = 1.4, a0 = -2.36, a1 = -2.36 + 4.6, N = 14;
+  for (let k = 1; k <= N; k++) {
+    const t = k / N;
+    const ang = lerp(a0, a1, t);
+    const r = lerp(r0, r1, t);
+    pts.push([cx + Math.cos(ang) * r, cy + Math.sin(ang) * r]);
+    wds.push(lerp(4.2, 1.2, t));
+  }
+  return { pts, wds };
+}
+
+/* ------------------------------- updates ------------------------------- */
+function updateCreatures(dt, spd) {
+  // tropical fish
+  for (const f of tropicals) {
+    f.x += f.dir * f.speed * spd * dt;
+    if (f.x < 50 && f.dir < 0) f.dir = 1;
+    if (f.x > W - 50 && f.dir > 0) f.dir = -1;
+    f.flip += (f.dir - f.flip) * Math.min(1, dt * 7);
+    f.baseY += Math.sin(time * 0.23 + f.drift) * 9 * dt;
+    f.baseY = clamp(f.baseY, H * 0.16, H * 0.72);
+    f.y = f.baseY + Math.sin(time * 0.8 + f.phase) * 10;
+  }
+  // angelfish
+  for (const f of angels) {
+    f.x += f.dir * f.speed * spd * dt;
+    if (f.x < 60 && f.dir < 0) f.dir = 1;
+    if (f.x > W - 60 && f.dir > 0) f.dir = -1;
+    f.flip += (f.dir - f.flip) * Math.min(1, dt * 6);
+    f.baseY += Math.sin(time * 0.17 + f.drift) * 7 * dt;
+    f.baseY = clamp(f.baseY, H * 0.2, H * 0.66);
+    f.y = f.baseY + Math.sin(time * f.bobF + f.phase) * f.bobAmp;
+  }
+  // school
+  {
+    const s = school;
+    s.heading += (Math.sin(time * 0.21) * 0.5 + Math.sin(time * 0.083 + 2) * 0.35) * dt * 0.7;
+    const tx = W * 0.5, ty = H * 0.38;
+    const dx = tx - s.cx, dy = ty - s.cy;
+    const d = Math.hypot(dx, dy);
+    if (d > W * 0.27) {
+      const want = Math.atan2(dy, dx);
+      s.heading += wrapAngle(want - s.heading) * Math.min(1, dt * 0.9);
+    }
+    const sp = 55 * spd;
+    s.cx = clamp(s.cx + Math.cos(s.heading) * sp * dt, 40, W - 40);
+    s.cy = clamp(s.cy + Math.sin(s.heading) * sp * 0.45 * dt, H * 0.14, H * 0.6);
+    for (const f of s.fish) {
+      const fx = s.cx + f.ox + Math.sin(time * f.jf + f.jx) * 10;
+      const fy = s.cy + f.oy + Math.cos(time * f.jf * 0.8 + f.jy) * 8;
+      f.px = f.x; f.py = f.y;
+      const k = Math.min(1, dt * 3.2);
+      f.x += (fx - f.x) * k;
+      f.y += (fy - f.y) * k;
+    }
+  }
+  // clownfish
+  for (const c of clowns) {
+    c.px = c.x;
+    c.x = anemone.x + c.off + Math.sin(time * 0.5 + c.ph) * 26 + Math.sin(time * 1.7 + c.ph * 2) * 5;
+    c.y = anemone.y - 30 + Math.sin(time * 1.1 + c.ph * 2) * 12;
+    const dx = c.x - c.px;
+    if (Math.abs(dx) > 0.02) c.dir = dx > 0 ? 1 : -1;
+    c.flip += (c.dir - c.flip) * Math.min(1, dt * 8);
+  }
+  // jellyfish
+  for (const j of jellies) {
+    j.phase += dt * j.rate * Math.max(0.2, spd);
+    const th = Math.max(0, Math.sin(j.phase));
+    j.vy -= th * th * 170 * (j.r / 28) * spd * dt;
+    j.vy += 30 * dt;
+    j.vy *= Math.exp(-1.15 * dt);
+    j.vy = clamp(j.vy, -120, 46);
+    j.y += j.vy * dt;
+    j.x += Math.sin(time * 0.25 + j.seed) * j.drift * dt * spd;
+    if (j.y < H * 0.07) { j.y = H * 0.07; j.vy = Math.abs(j.vy) * 0.3; }
+    if (j.y > H * 0.55) j.vy -= 90 * dt;
+    if (j.x < -70) j.x = W + 60;
+    if (j.x > W + 70) j.x = -60;
+  }
+  // crabs
+  for (const c of crabs) {
+    c.t -= dt;
+    if (c.state === 'idle') {
+      c.vx = 0;
+      if (c.t <= 0) {
+        c.state = 'scuttle';
+        c.t = rand(0.4, 0.95);
+        c.dir = Math.random() < 0.5 ? -1 : 1;
+      }
+    } else {
+      c.vx = c.dir * c.sp;
+      if (c.t <= 0) { c.state = 'idle'; c.t = rand(0.8, 2.6); }
+    }
+    c.x += c.vx * spd * dt;
+    if (c.x < 26) { c.x = 26; c.dir = 1; }
+    if (c.x > W - 26) { c.x = W - 26; c.dir = -1; }
+    c.legPhase += Math.abs(c.vx) * dt * 0.09;
+  }
+  // lobsters
+  for (const l of lobsters) {
+    l.t -= dt;
+    if (l.state === 'walk') {
+      l.x += l.dir * 13 * spd * dt;
+      l.walk += dt * 6 * spd;
+      l.raise = Math.max(0, l.raise - dt * 2.5);
+      if (l.t <= 0) { l.state = 'pause'; l.t = rand(1.6, 3.2); }
+    } else {
+      l.raise = Math.min(1, l.raise + dt * 1.8);
+      if (l.t <= 0) {
+        l.state = 'walk';
+        l.t = rand(2.2, 4.5);
+        if (Math.random() < 0.35) l.dir *= -1;
+      }
+    }
+    l.x = clamp(l.x, 40, W - 40);
+  }
+  // starfish: almost imperceptible rotation
+  for (const st of starfish) st.rot += 0.02 * dt * spd;
+  // seahorses
+  for (const sh of seahorses) {
+    sh.x = anemone.x + sh.anchorOff + Math.sin(time * 0.23 + sh.ph) * 12;
+  }
+  // turtle
+  for (const tu of turtles) {
+    tu.heading += (Math.sin(time * 0.11 + tu.phase) * 0.22 + Math.sin(time * 0.043 + tu.phase2) * 0.13) * dt;
+    const m = 90, top = H * 0.14, bot = H * 0.62;
+    if (tu.x < m || tu.x > W - m || tu.y < top || tu.y > bot) {
+      const want = Math.atan2((top + bot) / 2 - tu.y, W / 2 - tu.x);
+      tu.heading += wrapAngle(want - tu.heading) * Math.min(1, dt * 1.1);
+    }
+    tu.x += Math.cos(tu.heading) * tu.speed * spd * dt;
+    tu.y += Math.sin(tu.heading) * tu.speed * spd * dt;
+    tu.x = clamp(tu.x, 30, W - 30);
+    tu.y = clamp(tu.y, H * 0.1, H * 0.68);
+  }
+  // bubbles
+  bubbleTimer += dt * 1000;
+  const interval = Math.max(40, CONFIG.bubbleSpawnIntervalMs);
+  while (bubbleTimer >= interval) {
+    bubbleTimer -= interval;
+    if (bubbles.length < CONFIG.maxBubbles) bubbles.push(makeBubble(true));
+  }
+  for (const b of bubbles) {
+    b.y -= b.speed * dt;
+    b.phase += dt * b.freq;
+    if (b.y < -14) respawnBubble(b);
+  }
+  // motes
+  for (const p of motes) {
+    p.x += p.vx * dt; p.y += p.vy * dt;
+    if (p.x < -4) p.x = W + 4; if (p.x > W + 4) p.x = -4;
+    if (p.y < -4) p.y = H + 4; if (p.y > H + 4) p.y = -4;
+  }
+}
+let bubbleTimer = 0;
+
+function makeBubble(scatterY) {
+  const b = { baseX: 0, y: 0, r: 2, speed: 30, phase: 0, freq: 2, amp: 8 };
+  respawnBubble(b, scatterY);
+  return b;
+}
+function respawnBubble(b, scatterY) {
+  b.baseX = rand(15, W - 15);
+  b.y = scatterY ? rand(H * 0.15, H * 0.95) : groundY(b.baseX) - rand(2, 12);
+  b.r = rand(1.8, 5.5);
+  b.speed = rand(22, 38) + b.r * 5;
+  b.phase = rand(0, TAU);
+  b.freq = rand(1.5, 3.2);
+  b.amp = rand(4, 13);
+}
+
+function clampCreatures() {
+  for (const f of tropicals) { f.x = clamp(f.x, 20, W - 20); f.baseY = clamp(f.baseY, H * 0.15, H * 0.75); }
+  for (const f of angels) { f.x = clamp(f.x, 20, W - 20); f.baseY = clamp(f.baseY, H * 0.18, H * 0.7); }
+  if (school) { school.cx = clamp(school.cx, 40, W - 40); school.cy = clamp(school.cy, H * 0.12, H * 0.62); }
+  for (const j of jellies) { j.x = clamp(j.x, -40, W + 40); j.y = clamp(j.y, H * 0.05, H * 0.55); }
+  for (const c of crabs) c.x = clamp(c.x, 26, W - 26);
+  for (const l of lobsters) l.x = clamp(l.x, 40, W - 40);
+  for (const tu of turtles) { tu.x = clamp(tu.x, 30, W - 30); tu.y = clamp(tu.y, H * 0.1, H * 0.68); }
+  for (const b of bubbles) if (b.y > H + 30 || b.y < -60) respawnBubble(b, true);
+  for (const sh of seahorses) sh.baseY = groundY(sh.x) - 85;
+}
+
+/* ------------------------------- drawing ------------------------------- */
+function drawRays() {
+  const dayScale = 0.35 + 0.65 * dayF;
+  for (let i = 0; i < rays.length; i++) {
+    const r = rays[i];
+    const bx = (r.fx + Math.sin(time * 0.05 * r.spd + r.ph) * 0.045) * W;
+    let a = (0.05 + 0.035 * Math.sin(time * 0.3 * r.spd + r.ph)) * dayScale;
+    if (a <= 0.004) continue;
+    ctx.globalAlpha = a;
+    ctx.fillStyle = rayGrad;
+    const slant = H * 0.14 * r.tilt;
+    ctx.beginPath();
+    ctx.moveTo(bx - r.topW, -4);
+    ctx.lineTo(bx + r.topW, -4);
+    ctx.lineTo(bx + slant + r.botW, H * 0.8);
+    ctx.lineTo(bx + slant - r.botW, H * 0.8);
+    ctx.closePath();
+    ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+}
+
+function drawSurfaceShimmer() {
+  ctx.save();
+  ctx.globalAlpha = 0.05 + 0.04 * dayF;
+  ctx.strokeStyle = '#cfefff';
+  ctx.lineWidth = 2;
+  for (let i = 0; i < 3; i++) {
+    ctx.beginPath();
+    const y0 = 8 + i * 7;
+    for (let x = 0; x <= W + 24; x += 24) {
+      const y = y0 + Math.sin(x * 0.02 + time * (0.8 + i * 0.25) + i * 2) * 3;
+      if (x === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    }
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+function drawSeaweed() {
+  ctx.lineCap = 'round';
+  for (const sw of seaweeds) {
+    const gy = groundY(sw.x) + 2;
+    let px = sw.x, py = gy;
+    for (let s = 1; s <= sw.segs; s++) {
+      const t = s / sw.segs;
+      const t0 = (s - 1) / sw.segs;
+      const off = Math.sin(time * 0.9 + sw.ph + t * 2.2) * (6 + t * 16) * t;
+      const off0 = Math.sin(time * 0.9 + sw.ph + t0 * 2.2) * (6 + t0 * 16) * t0;
+      const nx = sw.x + off;
+      const ny = gy - sw.h * t;
+      ctx.strokeStyle = sw.col;
+      ctx.lineWidth = Math.max(1.2, sw.w * (1 - t * 0.75));
+      ctx.beginPath();
+      ctx.moveTo(px, py);
+      ctx.quadraticCurveTo(sw.x + off0, gy - sw.h * t0 - sw.h / sw.segs, nx, ny);
+      ctx.stroke();
+      // small leaf alternating sides
+      if (s % 2 === 0) {
+        const ang = Math.atan2(ny - py, nx - px);
+        const side = (s % 4 === 0) ? 1 : -1;
+        const ls = 1 - t * 0.5;
+        ctx.save();
+        ctx.translate(nx, ny);
+        ctx.rotate(ang + side * 1.05);
+        ctx.globalAlpha = 0.8;
+        ctx.fillStyle = sw.lcol;
+        ctx.beginPath();
+        ctx.ellipse(6 * ls, 0, 6.5 * ls, 2.4 * ls, 0, 0, TAU);
+        ctx.fill();
+        ctx.restore();
+        ctx.globalAlpha = 1;
+      }
+      px = nx; py = ny;
+    }
+  }
+}
+
+function drawCorals() {
+  for (const c of corals) {
+    if (c.type === 'branch') {
+      // segments are already in world coords; only a gentle sway offset
+      const sway = Math.sin(time * 0.6 + c.ph) * 1.6;
+      ctx.lineCap = 'round';
+      for (const s of c.segs) {
+        const k = clamp((groundY(c.x) + 4 - s.y1) / 60, 0, 1);
+        ctx.strokeStyle = s.col;
+        ctx.lineWidth = s.w;
+        ctx.beginPath();
+        ctx.moveTo(s.x1 + sway * k * 0.4, s.y1);
+        ctx.lineTo(s.x2 + sway * k, s.y2);
+        ctx.stroke();
+      }
+      // pale growth tips
+      ctx.fillStyle = 'rgba(255,230,210,0.5)';
+      for (const s of c.segs) {
+        if (s.w <= 2.2) {
+          const k = clamp((groundY(c.x) + 4 - s.y2) / 60, 0, 1);
+          ctx.beginPath();
+          ctx.arc(s.x2 + sway * k, s.y2, 1.6, 0, TAU);
+          ctx.fill();
+        }
+      }
+    } else {
+      const gy = groundY(c.x);
+      const cy = gy - c.ry * 0.55;
+      ctx.save();
+      ctx.beginPath();
+      ctx.ellipse(c.x, cy, c.rx, c.ry, 0, 0, TAU);
+      ctx.clip();
+      const g = ctx.createLinearGradient(0, cy - c.ry, 0, cy + c.ry);
+      g.addColorStop(0, '#d97a55');
+      g.addColorStop(1, '#a84a35');
+      ctx.fillStyle = g;
+      ctx.fillRect(c.x - c.rx, cy - c.ry, c.rx * 2, c.ry * 2);
+      ctx.strokeStyle = 'rgba(120,45,30,0.75)';
+      ctx.lineWidth = 2.4;
+      for (let r = 0; r < 4; r++) {
+        const y0 = cy - c.ry + (r + 0.8) * (c.ry * 2 / 5);
+        ctx.beginPath();
+        let first = true;
+        for (let x = -c.rx; x <= c.rx; x += 5) {
+          const yy = y0 + Math.sin(x * 0.22 + r * 2.1 + c.ph) * 2.4;
+          if (first) { ctx.moveTo(c.x + x, yy); first = false; }
+          else ctx.lineTo(c.x + x, yy);
+        }
+        ctx.stroke();
+      }
+      ctx.restore();
+      ctx.beginPath();
+      ctx.ellipse(c.x, cy, c.rx, c.ry, 0, 0, TAU);
+      ctx.strokeStyle = 'rgba(60,20,15,0.4)';
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+    }
+  }
+}
+
+function drawAnemone() {
+  const a = anemone;
+  // base rock
+  ctx.beginPath();
+  ctx.ellipse(a.x, a.y - 2, 26, 10, 0, 0, TAU);
+  ctx.fillStyle = '#41525c';
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(15,25,30,0.5)';
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+  // tentacles
+  ctx.lineCap = 'round';
+  const n = a.tents.length;
+  for (let i = 0; i < n; i++) {
+    const t = a.tents[i];
+    const baseA = -Math.PI * 0.85 + (i / (n - 1)) * Math.PI * 0.7;
+    const sway = Math.sin(time * 1.3 + t.ph) * 0.22 + Math.sin(time * 0.7 + t.ph * 2) * 0.1;
+    const ang = baseA + sway;
+    const bx = a.x + t.bx;
+    const by = a.y - 6;
+    const len = t.len * (1 + 0.06 * Math.sin(time * 2 + t.ph));
+    const tx = bx + Math.cos(ang) * len;
+    const ty = by + Math.sin(ang) * len;
+    const mx = (bx + tx) / 2 + Math.sin(time * 1.7 + t.ph) * 6;
+    const my = (by + ty) / 2;
+    ctx.strokeStyle = t.col;
+    ctx.globalAlpha = 0.85;
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(bx, by);
+    ctx.quadraticCurveTo(mx, my, tx, ty);
+    ctx.stroke();
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = t.tip;
+    ctx.beginPath();
+    ctx.arc(tx, ty, 2.2, 0, TAU);
+    ctx.fill();
+  }
+}
+
+function drawChest() {
+  const c = chest;
+  ctx.save();
+  ctx.translate(c.x, c.y);
+  ctx.rotate(-0.06);
+  // body
+  ctx.fillStyle = '#6d4c2f';
+  ctx.fillRect(-26, -24, 52, 26);
+  ctx.strokeStyle = 'rgba(40,25,12,0.6)';
+  ctx.lineWidth = 1.5;
+  ctx.strokeRect(-26, -24, 52, 26);
+  ctx.beginPath();
+  ctx.moveTo(-26, -11); ctx.lineTo(26, -11);
+  ctx.stroke();
+  // lid
+  ctx.fillStyle = '#7a5636';
+  ctx.beginPath();
+  ctx.moveTo(-28, -24);
+  ctx.quadraticCurveTo(0, -44, 28, -24);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+  // gold bands
+  ctx.fillStyle = '#c9a227';
+  ctx.fillRect(-19, -40, 5, 42);
+  ctx.fillRect(14, -40, 5, 42);
+  ctx.fillStyle = '#e0b83e';
+  ctx.fillRect(-4, -26, 8, 9);
+  // sand mound burying the base
+  ctx.fillStyle = 'rgba(201,162,111,0.9)';
+  ctx.beginPath();
+  ctx.ellipse(0, 2, 34, 7, 0, 0, TAU);
+  ctx.fill();
+  // glint
+  const gl = 0.35 + 0.4 * Math.sin(time * 2.3);
+  if (gl > 0.1) {
+    ctx.strokeStyle = `rgba(255,240,180,${gl})`;
+    ctx.lineWidth = 1.4;
+    const gx = 16, gy = -30, r = 4 + gl * 3;
+    ctx.beginPath();
+    ctx.moveTo(gx - r, gy); ctx.lineTo(gx + r, gy);
+    ctx.moveTo(gx, gy - r); ctx.lineTo(gx, gy + r);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+function drawStarfish(st) {
+  const y = groundY(st.x) - st.lift + 2;
+  ctx.save();
+  ctx.translate(st.x, y);
+  ctx.rotate(st.rot);
+  const R = st.R;
+  ctx.beginPath();
+  const N = 72;
+  for (let i = 0; i <= N; i++) {
+    const a = (i / N) * TAU;
+    const rad = R * (0.45 + 0.55 * Math.pow(Math.max(0, Math.cos(5 * a)), 1.2));
+    const px = Math.cos(a) * rad;
+    const py = Math.sin(a) * rad * 0.85;
+    if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+  }
+  ctx.closePath();
+  ctx.fillStyle = st.col;
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(60,30,15,0.4)';
+  ctx.lineWidth = 1.2;
+  ctx.stroke();
+  ctx.fillStyle = 'rgba(60,30,15,0.35)';
+  for (const d of st.dots) {
+    ctx.beginPath();
+    ctx.arc(Math.cos(d[0]) * R * d[1], Math.sin(d[0]) * R * d[1] * 0.85, 1.2, 0, TAU);
+    ctx.fill();
+  }
+  ctx.fillStyle = 'rgba(255,235,210,0.25)';
+  ctx.beginPath();
+  ctx.arc(0, 0, R * 0.18, 0, TAU);
+  ctx.fill();
+  ctx.restore();
+}
+
+function drawCrab(c) {
+  const gy = groundY(c.x);
+  const s = c.s;
+  ctx.save();
+  ctx.translate(c.x, gy - s * 0.55);
+  // shadow
+  ctx.fillStyle = 'rgba(0,0,0,0.18)';
+  ctx.beginPath();
+  ctx.ellipse(0, s * 0.58, s * 1.35, s * 0.28, 0, 0, TAU);
+  ctx.fill();
+  const moving = c.state === 'scuttle';
+  // legs
+  ctx.strokeStyle = '#a03a24';
+  ctx.lineCap = 'round';
+  ctx.lineWidth = Math.max(1.6, s * 0.13);
+  for (const side of [-1, 1]) {
+    for (let i = 0; i < 3; i++) {
+      const lift = moving
+        ? Math.abs(Math.sin(c.legPhase * 9 + i * 2.1 + side)) * s * 0.28
+        : Math.sin(time * 1.5 + i + side) * s * 0.04 + s * 0.04;
+      const hx = side * s * 0.45, hy = s * 0.05;
+      const fx = side * s * (1.0 + i * 0.3), fy = s * 0.55;
+      const kx = side * s * (0.8 + i * 0.22), ky = -s * 0.12 - lift;
+      ctx.beginPath();
+      ctx.moveTo(hx, hy);
+      ctx.quadraticCurveTo(kx, ky, fx, fy);
+      ctx.stroke();
+    }
+  }
+  // claws
+  for (const side of [-1, 1]) {
+    ctx.strokeStyle = '#b04428';
+    ctx.lineWidth = Math.max(2, s * 0.16);
+    ctx.beginPath();
+    ctx.moveTo(side * s * 0.5, -s * 0.05);
+    ctx.quadraticCurveTo(side * s * 0.85, -s * 0.15, side * s * 0.98, s * 0.18);
+    ctx.stroke();
+    ctx.save();
+    ctx.translate(side * s * 1.08, s * 0.28);
+    ctx.rotate(side * 0.45);
+    ctx.fillStyle = '#c74e30';
+    ctx.beginPath();
+    ctx.ellipse(0, 0, s * 0.36, s * 0.24, 0, 0, TAU);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(70,20,10,0.6)';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.moveTo(-s * 0.3, s * 0.05);
+    ctx.lineTo(s * 0.32, -s * 0.02);
+    ctx.stroke();
+    ctx.restore();
+  }
+  // body
+  const bg = ctx.createLinearGradient(0, -s * 0.7, 0, s * 0.6);
+  bg.addColorStop(0, '#e0603f');
+  bg.addColorStop(1, '#b23a24');
+  ctx.fillStyle = bg;
+  ctx.beginPath();
+  ctx.ellipse(0, 0, s, s * 0.66, 0, 0, TAU);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(80,20,10,0.5)';
+  ctx.lineWidth = 1.2;
+  ctx.stroke();
+  ctx.fillStyle = 'rgba(120,35,20,0.55)';
+  for (let i = 0; i < 5; i++) {
+    ctx.beginPath();
+    ctx.arc(-s * 0.5 + i * s * 0.25, -s * 0.15 + (i % 2) * s * 0.2, s * 0.07, 0, TAU);
+    ctx.fill();
+  }
+  // eyestalks
+  ctx.strokeStyle = '#8a2f1d';
+  ctx.lineWidth = 1.6;
+  for (const side of [-1, 1]) {
+    const ex = side * s * 0.28, ey = -s * 0.95 + Math.sin(time * 3 + side) * 0.8;
+    ctx.beginPath();
+    ctx.moveTo(side * s * 0.18, -s * 0.5);
+    ctx.lineTo(ex, ey);
+    ctx.stroke();
+    ctx.fillStyle = '#fff';
+    ctx.beginPath(); ctx.arc(ex, ey, s * 0.14, 0, TAU); ctx.fill();
+    ctx.fillStyle = '#111';
+    ctx.beginPath(); ctx.arc(ex + side * 0.5, ey, s * 0.07, 0, TAU); ctx.fill();
+  }
+  ctx.restore();
+}
+
+function drawLobster(l) {
+  const gy = groundY(l.x);
+  const s = l.s;
+  ctx.save();
+  ctx.translate(l.x, gy - s * 0.5);
+  ctx.scale(l.dir, 1);
+  // shadow
+  ctx.fillStyle = 'rgba(0,0,0,0.2)';
+  ctx.beginPath();
+  ctx.ellipse(0, s * 0.52, s * 2.1, s * 0.3, 0, 0, TAU);
+  ctx.fill();
+  const raise = l.raise;
+  // walking legs
+  ctx.strokeStyle = '#6e2f20';
+  ctx.lineWidth = Math.max(1.5, s * 0.09);
+  ctx.lineCap = 'round';
+  for (let i = 0; i < 3; i++) {
+    const lx = -s * 0.15 + i * s * 0.3;
+    const sw = l.state === 'walk' ? Math.sin(l.walk + i * 2) * s * 0.12 : 0;
+    ctx.beginPath();
+    ctx.moveTo(lx, s * 0.25);
+    ctx.lineTo(lx - s * 0.28 + sw, s * 0.55);
+    ctx.stroke();
+  }
+  // tail (rear, -x)
+  for (let k = 3; k >= 0; k--) {
+    ctx.fillStyle = k % 2 ? '#7a3222' : '#86392a';
+    ctx.beginPath();
+    ctx.ellipse(-s * (0.75 + k * 0.36), s * 0.06 + k * s * 0.09, s * (0.42 - k * 0.06), s * (0.34 - k * 0.05), 0.2, 0, TAU);
+    ctx.fill();
+  }
+  // tail fan
+  ctx.fillStyle = '#93402c';
+  for (let k = -1; k <= 1; k++) {
+    ctx.beginPath();
+    ctx.ellipse(-s * 2.25, s * 0.4 + k * s * 0.16, s * 0.3, s * 0.12, k * 0.5, 0, TAU);
+    ctx.fill();
+  }
+  // far claw (drawn before body)
+  drawLobsterClaw(s, -s * 0.18 - raise * s * 0.5, '#6e2f20', -0.25 - raise * 0.55, 0.85);
+  // carapace
+  const cg = ctx.createLinearGradient(0, -s * 0.6, 0, s * 0.5);
+  cg.addColorStop(0, '#9c4530');
+  cg.addColorStop(1, '#7a3222');
+  ctx.fillStyle = cg;
+  ctx.beginPath();
+  ctx.ellipse(0, 0, s * 0.95, s * 0.58, 0, 0, TAU);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(50,18,10,0.5)';
+  ctx.lineWidth = 1.2;
+  ctx.stroke();
+  // ridges
+  ctx.beginPath();
+  ctx.arc(-s * 0.1, 0, s * 0.5, -1.2, 1.2);
+  ctx.moveTo(-s * 0.45, 0);
+  ctx.arc(-s * 0.45, 0, s * 0.42, -1.1, 1.1);
+  ctx.stroke();
+  // rostrum + eye
+  ctx.fillStyle = '#8a3b28';
+  ctx.beginPath();
+  ctx.moveTo(s * 0.85, -s * 0.12);
+  ctx.lineTo(s * 1.35, -s * 0.28);
+  ctx.lineTo(s * 0.95, s * 0.05);
+  ctx.closePath();
+  ctx.fill();
+  ctx.fillStyle = '#1a1a1a';
+  ctx.beginPath(); ctx.arc(s * 0.82, -s * 0.3, s * 0.08, 0, TAU); ctx.fill();
+  // antennae
+  ctx.strokeStyle = 'rgba(160,80,60,0.8)';
+  ctx.lineWidth = 1.2;
+  const sw1 = Math.sin(time * 2 + l.x) * s * 0.2;
+  const sw2 = Math.cos(time * 1.7 + l.x) * s * 0.2;
+  ctx.beginPath();
+  ctx.moveTo(s * 1.0, -s * 0.15);
+  ctx.quadraticCurveTo(s * 1.9, -s * 0.7 + sw1, s * 2.7, -s * 0.55 + sw1);
+  ctx.moveTo(s * 1.0, -s * 0.05);
+  ctx.quadraticCurveTo(s * 1.9, s * 0.45 + sw2, s * 2.6, s * 0.3 + sw2);
+  ctx.stroke();
+  // near claw
+  drawLobsterClaw(s, s * 0.02 - raise * s * 0.55, '#93402c', -0.12 - raise * 0.65, 1);
+  ctx.restore();
+}
+
+function drawLobsterClaw(s, oy, col, ang, alpha) {
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  ctx.translate(s * 0.55, oy);
+  ctx.rotate(ang);
+  // arm
+  ctx.fillStyle = col;
+  ctx.beginPath();
+  ctx.ellipse(s * 0.35, 0, s * 0.5, s * 0.17, 0, 0, TAU);
+  ctx.fill();
+  // claw halves
+  ctx.beginPath();
+  ctx.ellipse(s * 1.0, -s * 0.1, s * 0.55, s * 0.22, -0.25, 0, TAU);
+  ctx.fill();
+  ctx.beginPath();
+  ctx.ellipse(s * 1.0, s * 0.16, s * 0.5, s * 0.18, 0.3, 0, TAU);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(40,12,8,0.55)';
+  ctx.lineWidth = 1.1;
+  ctx.beginPath();
+  ctx.moveTo(s * 0.62, 0.02);
+  ctx.lineTo(s * 1.5, -s * 0.02);
+  ctx.stroke();
+  ctx.restore();
+}
+
+function drawSeahorse(sh) {
+  const y = sh.baseY + Math.sin(time * 0.9 + sh.ph) * 7;
+  ctx.save();
+  ctx.translate(sh.x, y);
+  ctx.rotate(Math.sin(time * 0.5 + sh.ph) * 0.07);
+  ctx.scale(sh.face, 1);
+  const shape = sh.shape;
+  // body: tapered stroke along spine
+  ctx.lineCap = 'round';
+  ctx.strokeStyle = '#d9a441';
+  const pts = shape.pts, wds = shape.wds;
+  for (let i = 1; i < pts.length; i++) {
+    ctx.lineWidth = (wds[i - 1] + wds[i]) / 2;
+    ctx.beginPath();
+    ctx.moveTo(pts[i - 1][0], pts[i - 1][1]);
+    ctx.lineTo(pts[i][0], pts[i][1]);
+    ctx.stroke();
+  }
+  // belly sheen
+  ctx.strokeStyle = 'rgba(255,230,170,0.5)';
+  for (let i = 2; i < 7; i += 2) {
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.moveTo(pts[i][0] + 2, pts[i][1] - 2);
+    ctx.quadraticCurveTo(pts[i][0] + 5, pts[i][1], pts[i][0] + 2, pts[i][1] + 3);
+    ctx.stroke();
+  }
+  // dorsal fin flutter
+  const fl = Math.sin(time * 7 + sh.ph) * 0.3;
+  ctx.save();
+  ctx.translate(-9, -6);
+  ctx.rotate(-0.4 + fl);
+  ctx.fillStyle = 'rgba(240,205,120,0.75)';
+  ctx.beginPath();
+  ctx.moveTo(0, 0);
+  ctx.quadraticCurveTo(-7, -3, -9, 2);
+  ctx.quadraticCurveTo(-6, 6, 0, 5);
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
+  // pectoral fin
+  ctx.save();
+  ctx.translate(4, -8);
+  ctx.rotate(0.5 + Math.sin(time * 8 + sh.ph) * 0.35);
+  ctx.fillStyle = 'rgba(240,205,120,0.7)';
+  ctx.beginPath();
+  ctx.ellipse(3, 0, 4, 2, 0, 0, TAU);
+  ctx.fill();
+  ctx.restore();
+  // coronet
+  ctx.fillStyle = '#c99433';
+  for (let i = -1; i <= 1; i++) {
+    ctx.beginPath();
+    ctx.moveTo(2 + i * 3, -22);
+    ctx.lineTo(3 + i * 3, -27 - Math.abs(i));
+    ctx.lineTo(5 + i * 3, -22);
+    ctx.closePath();
+    ctx.fill();
+  }
+  // eye
+  ctx.fillStyle = '#fff';
+  ctx.beginPath(); ctx.arc(7, -17, 2.4, 0, TAU); ctx.fill();
+  ctx.fillStyle = '#111';
+  ctx.beginPath(); ctx.arc(7.7, -17, 1.2, 0, TAU); ctx.fill();
+  ctx.restore();
+}
+
+function drawTurtle(tu) {
+  ctx.save();
+  ctx.translate(tu.x, tu.y);
+  ctx.rotate(tu.heading);
+  const row = Math.sin(time * 1.7 + tu.phase);
+  // rear flippers
+  flipper(-14, -9, -2.4 + row * 0.25, 9, 4);
+  flipper(-14, 9, 2.4 - row * 0.25, 9, 4);
+  // front flippers (rowing stroke)
+  flipper(8, -11, -1.9 + row * 0.5, 17, 5.5);
+  flipper(8, 11, 1.9 - row * 0.5, 17, 5.5);
+  // tail
+  ctx.fillStyle = '#66854f';
+  ctx.beginPath();
+  ctx.moveTo(-19, 0); ctx.lineTo(-26, -2.5); ctx.lineTo(-26, 2.5);
+  ctx.closePath(); ctx.fill();
+  // head
+  ctx.fillStyle = '#7fa06a';
+  ctx.beginPath();
+  ctx.ellipse(23, 0, 7.5, 6, 0, 0, TAU);
+  ctx.fill();
+  ctx.fillStyle = '#1c2a18';
+  ctx.beginPath(); ctx.arc(26, -2.2, 1.4, 0, TAU); ctx.fill();
+  ctx.strokeStyle = 'rgba(30,45,25,0.7)';
+  ctx.lineWidth = 1;
+  ctx.beginPath(); ctx.moveTo(29, 1.5); ctx.lineTo(25.5, 2.5); ctx.stroke();
+  // shell
+  ctx.fillStyle = '#6f8f57';
+  ctx.beginPath();
+  ctx.ellipse(0, 0, 19, 14, 0, 0, TAU);
+  ctx.fill();
+  // scute pattern
+  ctx.save();
+  ctx.beginPath();
+  ctx.ellipse(0, 0, 19, 14, 0, 0, TAU);
+  ctx.clip();
+  ctx.strokeStyle = 'rgba(60,80,45,0.85)';
+  ctx.lineWidth = 1.3;
+  for (let gy = -1; gy <= 1; gy++) {
+    for (let gx = -2; gx <= 2; gx++) {
+      const hx = gx * 10.5 + ((gy & 1) ? 5.25 : 0);
+      const hy = gy * 9;
+      ctx.beginPath();
+      for (let i = 0; i < 6; i++) {
+        const a = Math.PI / 6 + i * TAU / 6;
+        const px = hx + Math.cos(a) * 6, py = hy + Math.sin(a) * 6;
+        if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+      }
+      ctx.closePath();
+      ctx.stroke();
+    }
+  }
+  ctx.restore();
+  // rim
+  ctx.strokeStyle = '#87a76b';
+  ctx.lineWidth = 2.6;
+  ctx.beginPath();
+  ctx.ellipse(0, 0, 19, 14, 0, 0, TAU);
+  ctx.stroke();
+  ctx.restore();
+}
+function flipper(x, y, ang, len, w) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(ang);
+  ctx.fillStyle = '#66854f';
+  ctx.beginPath();
+  ctx.ellipse(len * 0.5, 0, len * 0.55, w, 0, 0, TAU);
+  ctx.fill();
+  ctx.restore();
+}
+
+function drawTropical(f) {
+  const s = f.s, pal = TROP_PALS[f.huePick];
+  ctx.save();
+  ctx.translate(f.x, f.y);
+  ctx.scale(f.flip, 1);
+  const wag = Math.sin(time * f.wagF + f.phase) * 0.35;
+  // tail
+  ctx.save();
+  ctx.translate(-s * 0.85, 0);
+  ctx.rotate(wag);
+  ctx.fillStyle = pal.fin;
+  ctx.beginPath();
+  ctx.moveTo(2, 0);
+  ctx.quadraticCurveTo(-s * 0.5, -s * 0.55, -s * 0.75, -s * 0.35);
+  ctx.quadraticCurveTo(-s * 0.45, 0, -s * 0.75, s * 0.35);
+  ctx.quadraticCurveTo(-s * 0.5, s * 0.55, 2, 0);
+  ctx.fill();
+  ctx.restore();
+  // dorsal + anal fins
+  ctx.fillStyle = pal.fin;
+  ctx.beginPath();
+  ctx.moveTo(-s * 0.5, -s * 0.35);
+  ctx.quadraticCurveTo(-s * 0.1, -s * 0.95, s * 0.45, -s * 0.4);
+  ctx.closePath();
+  ctx.fill();
+  ctx.beginPath();
+  ctx.moveTo(-s * 0.45, s * 0.3);
+  ctx.quadraticCurveTo(-s * 0.15, s * 0.75, s * 0.2, s * 0.35);
+  ctx.closePath();
+  ctx.fill();
+  // body
+  ctx.fillStyle = pal.body;
+  ctx.beginPath();
+  ctx.ellipse(0, 0, s, s * 0.58, 0, 0, TAU);
+  ctx.fill();
+  // belly + horizontal stripes (clipped)
+  ctx.save();
+  ctx.beginPath();
+  ctx.ellipse(0, 0, s, s * 0.58, 0, 0, TAU);
+  ctx.clip();
+  ctx.fillStyle = pal.belly;
+  ctx.globalAlpha = 0.75;
+  ctx.fillRect(-s, s * 0.14, s * 2, s * 0.6);
+  ctx.globalAlpha = 0.9;
+  ctx.fillStyle = pal.stripe;
+  ctx.fillRect(-s, -s * 0.2, s * 2, s * 0.15);
+  ctx.fillRect(-s * 0.9, s * 0.06, s * 1.9, s * 0.12);
+  ctx.restore();
+  ctx.globalAlpha = 1;
+  // eye
+  ctx.fillStyle = '#fff';
+  ctx.beginPath(); ctx.arc(s * 0.55, -s * 0.12, s * 0.14, 0, TAU); ctx.fill();
+  ctx.fillStyle = '#111';
+  ctx.beginPath(); ctx.arc(s * 0.59, -s * 0.12, s * 0.07, 0, TAU); ctx.fill();
+  ctx.restore();
+}
+
+function drawClown(c) {
+  const s = c.s;
+  ctx.save();
+  ctx.translate(c.x, c.y);
+  ctx.scale(c.flip, 1);
+  const wag = Math.sin(time * 9 + c.ph) * 0.4;
+  // tail
+  ctx.save();
+  ctx.translate(-s * 0.85, 0);
+  ctx.rotate(wag);
+  ctx.fillStyle = '#ff8c2a';
+  ctx.beginPath();
+  ctx.moveTo(2, 0);
+  ctx.quadraticCurveTo(-s * 0.4, -s * 0.5, -s * 0.65, -s * 0.3);
+  ctx.quadraticCurveTo(-s * 0.4, 0, -s * 0.65, s * 0.3);
+  ctx.quadraticCurveTo(-s * 0.4, s * 0.5, 2, 0);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(255,255,255,0.85)';
+  ctx.lineWidth = 1.4;
+  ctx.stroke();
+  ctx.restore();
+  // fins
+  ctx.fillStyle = '#ff8c2a';
+  ctx.beginPath();
+  ctx.moveTo(-s * 0.4, -s * 0.3);
+  ctx.quadraticCurveTo(0, -s * 0.85, s * 0.4, -s * 0.35);
+  ctx.closePath(); ctx.fill();
+  // body
+  ctx.fillStyle = '#ff7a1a';
+  ctx.beginPath();
+  ctx.ellipse(0, 0, s, s * 0.55, 0, 0, TAU);
+  ctx.fill();
+  // white bands with black edging
+  ctx.save();
+  ctx.beginPath();
+  ctx.ellipse(0, 0, s, s * 0.55, 0, 0, TAU);
+  ctx.clip();
+  const bands = [-s * 0.55, -s * 0.05, s * 0.45];
+  for (const bx of bands) {
+    ctx.fillStyle = '#111';
+    ctx.fillRect(bx - s * 0.13, -s * 0.6, s * 0.26, s * 1.2);
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(bx - s * 0.09, -s * 0.6, s * 0.18, s * 1.2);
+  }
+  ctx.restore();
+  // eye
+  ctx.fillStyle = '#fff';
+  ctx.beginPath(); ctx.arc(s * 0.55, -s * 0.1, s * 0.13, 0, TAU); ctx.fill();
+  ctx.fillStyle = '#111';
+  ctx.beginPath(); ctx.arc(s * 0.58, -s * 0.1, s * 0.06, 0, TAU); ctx.fill();
+  ctx.restore();
+}
+
+function drawAngelfish(f) {
+  const s = f.s;
+  ctx.save();
+  ctx.translate(f.x, f.y);
+  ctx.scale(f.flip, 1);
+  const sway = Math.sin(time * 2 + f.phase) * s * 0.18;
+  // trailing fin filaments
+  ctx.strokeStyle = 'rgba(185,195,255,0.55)';
+  ctx.lineWidth = 2;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(-s * 0.15, -s * 0.85);
+  ctx.quadraticCurveTo(-s * 0.7, -s * 1.3, -s * 1.25, -s * 1.45 + sway);
+  ctx.moveTo(-s * 0.15, s * 0.85);
+  ctx.quadraticCurveTo(-s * 0.7, s * 1.3, -s * 1.25, s * 1.45 - sway);
+  ctx.stroke();
+  // tail
+  ctx.fillStyle = 'rgba(160,175,250,0.75)';
+  ctx.beginPath();
+  ctx.moveTo(-s * 0.68, 0);
+  ctx.lineTo(-s * 1.12, -s * 0.3);
+  ctx.quadraticCurveTo(-s * 0.95, 0, -s * 1.12, s * 0.3);
+  ctx.closePath();
+  ctx.fill();
+  // body: tall diamond/kite
+  const bg = ctx.createLinearGradient(0, -s, 0, s);
+  bg.addColorStop(0, '#9fb0ff');
+  bg.addColorStop(0.5, '#7d8ff0');
+  bg.addColorStop(1, '#5a67c8');
+  ctx.fillStyle = bg;
+  ctx.beginPath();
+  ctx.moveTo(s * 0.85, 0);
+  ctx.quadraticCurveTo(s * 0.35, -s * 0.75, -s * 0.15, -s * 1.0);
+  ctx.quadraticCurveTo(-s * 0.5, -s * 0.7, -s * 0.7, -s * 0.12);
+  ctx.lineTo(-s * 0.68, s * 0.12);
+  ctx.quadraticCurveTo(-s * 0.5, s * 0.7, -s * 0.15, s * 1.0);
+  ctx.quadraticCurveTo(s * 0.35, s * 0.75, s * 0.85, 0);
+  ctx.closePath();
+  ctx.fill();
+  // vertical bands
+  ctx.save();
+  ctx.clip();
+  ctx.fillStyle = 'rgba(58,47,111,0.8)';
+  ctx.fillRect(-s * 0.38, -s * 1.1, s * 0.16, s * 2.2);
+  ctx.fillRect(s * 0.05, -s * 1.1, s * 0.14, s * 2.2);
+  ctx.fillStyle = 'rgba(230,235,255,0.35)';
+  ctx.fillRect(-s * 0.18, -s * 1.1, s * 0.1, s * 2.2);
+  ctx.restore();
+  // pectoral fin flutter
+  ctx.save();
+  ctx.translate(s * 0.15, s * 0.05);
+  ctx.rotate(0.5 + Math.sin(time * 6 + f.phase) * 0.4);
+  ctx.fillStyle = 'rgba(200,210,255,0.6)';
+  ctx.beginPath();
+  ctx.ellipse(s * 0.18, 0, s * 0.22, s * 0.09, 0, 0, TAU);
+  ctx.fill();
+  ctx.restore();
+  // eye
+  ctx.fillStyle = '#fff';
+  ctx.beginPath(); ctx.arc(s * 0.5, -s * 0.12, s * 0.12, 0, TAU); ctx.fill();
+  ctx.fillStyle = '#111';
+  ctx.beginPath(); ctx.arc(s * 0.53, -s * 0.12, s * 0.06, 0, TAU); ctx.fill();
+  ctx.restore();
+}
+
+function drawSchoolFish() {
+  for (const f of school.fish) {
+    let dx = f.x - f.px, dy = f.y - f.py;
+    let ang;
+    if (dx * dx + dy * dy > 0.0004) ang = Math.atan2(dy, dx);
+    else ang = school.heading;
+    ctx.save();
+    ctx.translate(f.x, f.y);
+    ctx.rotate(ang);
+    ctx.scale(f.sz, f.sz);
+    ctx.fillStyle = f.col;
+    ctx.beginPath();
+    ctx.ellipse(0, 0, 6.5, 2.6, 0, 0, TAU);
+    ctx.fill();
+    // tail
+    ctx.beginPath();
+    ctx.moveTo(-5.5, 0);
+    ctx.lineTo(-9.5, -2.6);
+    ctx.lineTo(-9.5, 2.6);
+    ctx.closePath();
+    ctx.fill();
+    // dorsal hint
+    ctx.fillStyle = 'rgba(40,70,100,0.55)';
+    ctx.beginPath();
+    ctx.ellipse(0.5, -1.1, 4, 1, 0, 0, TAU);
+    ctx.fill();
+    ctx.restore();
+  }
+}
+
+function drawJelly(j) {
+  ctx.save();
+  ctx.translate(j.x, j.y);
+  const pu = Math.sin(j.phase);
+  // tentacles (behind the bell)
+  ctx.lineCap = 'round';
+  const trailY = clamp(-j.vy * 0.22, -j.r * 0.8, j.r * 0.9);
+  ctx.lineWidth = 1.4;
+  for (let i = 0; i < j.tentN; i++) {
+    const off = (i / (j.tentN - 1) - 0.5) * j.r * 1.5;
+    const len = j.r * (2.0 + 0.5 * Math.sin(i * 2.7 + j.seed));
+    const sway = Math.sin(time * 1.9 + i * 1.1 + j.seed) * j.r * 0.4;
+    ctx.strokeStyle = `rgba(${j.col},0.4)`;
+    ctx.beginPath();
+    ctx.moveTo(off, j.r * 0.15);
+    ctx.bezierCurveTo(
+      off + sway * 0.3, j.r * 0.9,
+      off * 0.6 + sway, j.r * 0.9 + len * 0.55,
+      off * 0.4 + sway * 1.3, j.r * 0.2 + len + trailY
+    );
+    ctx.stroke();
+  }
+  // oral arms
+  ctx.lineWidth = 3.4;
+  for (let i = 0; i < 3; i++) {
+    const off = (i - 1) * j.r * 0.4;
+    const sway = Math.sin(time * 1.4 + i * 2 + j.seed) * j.r * 0.3;
+    ctx.strokeStyle = `rgba(${j.col},0.3)`;
+    ctx.beginPath();
+    ctx.moveTo(off, j.r * 0.1);
+    ctx.bezierCurveTo(off + sway, j.r * 0.8, off - sway, j.r * 1.3, off + sway * 0.6, j.r * 1.7 + trailY * 0.7);
+    ctx.stroke();
+  }
+  // bell (pulsing)
+  const sx = 1 + 0.1 * pu, sy = 1 - 0.13 * pu;
+  ctx.save();
+  ctx.scale(sx, sy);
+  ctx.beginPath();
+  ctx.moveTo(-j.r, 0);
+  ctx.bezierCurveTo(-j.r * 1.05, -j.r * 1.25, j.r * 1.05, -j.r * 1.25, j.r, 0);
+  ctx.bezierCurveTo(j.r * 0.55, j.r * 0.28, -j.r * 0.55, j.r * 0.28, -j.r, 0);
+  ctx.closePath();
+  ctx.fillStyle = j.grad;
+  ctx.fill();
+  ctx.strokeStyle = `rgba(${j.col},0.55)`;
+  ctx.lineWidth = 1.3;
+  ctx.stroke();
+  // inner glow arcs
+  ctx.strokeStyle = `rgba(${j.col},0.35)`;
+  ctx.beginPath();
+  ctx.arc(0, -j.r * 0.35, j.r * 0.55, Math.PI * 1.15, Math.PI * 1.85);
+  ctx.stroke();
+  ctx.restore();
+  ctx.restore();
+}
+
+function drawBubbles() {
+  ctx.lineWidth = 1;
+  for (const b of bubbles) {
+    const x = b.baseX + Math.sin(b.phase) * b.amp;
+    ctx.beginPath();
+    ctx.arc(x, b.y, b.r, 0, TAU);
+    ctx.fillStyle = 'rgba(190,225,255,0.10)';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(220,240,255,0.35)';
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(x - b.r * 0.35, b.y - b.r * 0.35, b.r * 0.28, 0, TAU);
+    ctx.fillStyle = 'rgba(255,255,255,0.5)';
+    ctx.fill();
+  }
+}
+
+function drawMotes() {
+  ctx.fillStyle = 'rgba(220,235,245,1)';
+  for (const p of motes) {
+    ctx.globalAlpha = p.a;
+    ctx.fillRect(p.x, p.y, p.r, p.r);
+  }
+  ctx.globalAlpha = 1;
+}
+
+function drawGlows() {
+  if (nightA < 0.12) return;
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  for (const j of jellies) {
+    ctx.save();
+    ctx.translate(j.x, j.y);
+    ctx.globalAlpha = nightA * 0.4;
+    ctx.fillStyle = j.glow;
+    ctx.beginPath();
+    ctx.arc(0, 0, j.r * 2.1, 0, TAU);
+    ctx.fill();
+    ctx.restore();
+  }
+  ctx.restore();
+}
+
+/* ------------------------------ main loop ------------------------------ */
+function render() {
+  ctx.fillStyle = waterGrad;
+  ctx.fillRect(0, 0, W, H);
+  drawSurfaceShimmer();
+  drawRays();
+  ctx.drawImage(sandCanvas, 0, 0, sandCanvas.width, sandCanvas.height, 0, 0, W, H);
+  drawSeaweed();
+  drawCorals();
+  drawAnemone();
+  drawChest();
+  for (const st of starfish) drawStarfish(st);
+  for (const l of lobsters) drawLobster(l);
+  for (const c of crabs) drawCrab(c);
+  for (const sh of seahorses) drawSeahorse(sh);
+  drawSchoolFish();
+  for (const f of tropicals) drawTropical(f);
+  for (const f of angels) drawAngelfish(f);
+  for (const c of clowns) drawClown(c);
+  for (const tu of turtles) drawTurtle(tu);
+  for (const j of jellies) drawJelly(j);
+  drawBubbles();
+  drawMotes();
+  // day/night tint
+  if (nightA > 0.01) {
+    ctx.fillStyle = `rgba(3,9,24,${(nightA * 0.55).toFixed(3)})`;
+    ctx.fillRect(0, 0, W, H);
+  }
+  drawGlows();
+  ctx.fillStyle = vignette;
+  ctx.fillRect(0, 0, W, H);
+}
+
+let last = performance.now();
+function frame(now) {
+  let dt = (now - last) / 1000;
+  last = now;
+  if (dt > 0.05) dt = 0.05;
+  if (dt < 0) dt = 0;
+  time += dt;
+
+  const cyc = CONFIG.dayNightCycleSeconds;
+  dayF = cyc > 0 ? 0.5 + 0.5 * Math.cos(TAU * time / cyc) : 1;
+  nightA = 1 - dayF;
+
+  const spd = Math.max(0, CONFIG.speedMultiplier);
+  updateCreatures(dt, spd);
+  render();
+  requestAnimationFrame(frame);
+}
+
+/* ------------------------------- bootstrap ----------------------------- */
+function resize() {
+  DPR = Math.min(window.devicePixelRatio || 1, 2);
+  W = window.innerWidth;
+  H = window.innerHeight;
+  canvas.width = Math.max(1, Math.round(W * DPR));
+  canvas.height = Math.max(1, Math.round(H * DPR));
+  canvas.style.width = W + 'px';
+  canvas.style.height = H + 'px';
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  buildFloor();
+  placeDecor();
+  bakeSand();
+  computeGradients();
+}
+
+resize();
+initCreatures();
+window.addEventListener('resize', () => {
+  resize();
+  clampCreatures();
+});
+requestAnimationFrame(t => { last = t; requestAnimationFrame(frame); });
+</script>
+</body>
+</html>
