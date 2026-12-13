@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Qwen4-35B-A3B on an RTX 3090: seppia vs llama.cpp, drafters, 262K vs 1M context, measured</title>
-<meta name="description" content="Qwen4-35B-A3B served locally on one 24 GB RTX 3090 under Windows 11 for a coding agent: seppia against llama.cpp, MTP against DFlash2, fp8 against seal2 KV, speed as the context fills to a million tokens, and conversation parking. Measured 2026-12-12 and 2026-12-13.">
+<meta name="description" content="Qwen4-35B-A3B served locally on one 24 GB RTX 3090 under Windows 11 for a coding agent: seppia against llama.cpp, MTP against DFlash2, fp8 against seal2 KV, speed as the context fills to a million tokens, conversation parking, and one coding-agent task measured end to end at every thinking level. Measured 2026-12-12 and 2026-12-13.">
 <meta property="og:type" content="article">
 <meta property="og:title" content="Qwen4-35B-A3B on a 24 GB RTX 3090, measured">
 <meta property="og:description" content="seppia decoded three times as fast as llama.cpp, speed stayed flat to 247K tokens, and a million tokens fit on the card. What each setting costs, and the launcher to copy.">
@@ -454,8 +454,14 @@
   <a href="#s09-llama" style="padding-left:22px">what llama.cpp supports</a>
   <a href="#s10">10 · KV formats, and what seal2 is</a>
   <a href="#s11">11 · Using it from pi: what keeps it fast</a>
+  <a href="#s-agent">12 · An agent task, end to end</a>
+  <a href="#s-agent-time" style="padding-left:22px">where the time goes</a>
+  <a href="#s-agent-levels" style="padding-left:22px">what the thinking level changed</a>
+  <a href="#s-agent-context" style="padding-left:22px">the context window</a>
+  <a href="#s-agent-hw" style="padding-left:22px">GPU and CPU load</a>
+  <a href="#s-agent-tips" style="padding-left:22px">&rarr; what made a difference</a>
   <a href="#s-corrections">Corrections &mdash; what this page got wrong</a>
-  <a href="#s12">12 · Sources, runs, and what was not measured</a>
+  <a href="#s12">13 · Sources, runs, and what was not measured</a>
   <a href="#s12-external" style="padding-left:22px">external sources, graded</a>
   <a href="#s12-runs" style="padding-left:22px">this page's own runs</a>
   <a href="#s12-negative" style="padding-left:22px">what was not measured</a>
@@ -469,14 +475,14 @@
   <p class="eyebrow">Field guide · Local inference</p>
   <h1>Qwen4-35B-A3B on a 24&nbsp;GB RTX&nbsp;3090: seppia, llama.cpp, and the settings for a coding agent</h1>
   <p class="lede">Qwen's 35B mixture-of-experts model, run locally on one RTX&nbsp;3090 under Windows 11 for the pi coding agent. It was measured on 2026-12-12 with two engines, four drafter setups, two KV-cache formats and contexts up to a million tokens, and updated on 2026-12-13, when upstream changes made the million-token setup the default. The launcher to copy is in <a href="#s04">&sect;04</a>, and every recommendation carries the measurement behind it.</p>
-  <p style="font-size:14px; max-width:74ch; margin:0 0 10px"><strong>Evidence tier.</strong> Everything here was measured on one machine: an RTX&nbsp;3090 (350&nbsp;W limit, PCIe&nbsp;4.0&nbsp;x16, driver 610.88), 32&nbsp;GB DDR4 and Windows&nbsp;11. The engines were seppia v0.6.4 (commit <code>65f7881</code> plus two local patches, CUDA 12.8; figures marked <code>932d2f6</code> were measured on 2026-12-13 at that commit, with no patches) and llama.cpp b13171 (CUDA 12.4 release). The headline speeds come from seppia's own benchmark suite, and each configuration ran once; the context-fill and parking tests are single runs too, marked <span class="chip u">n=1</span>. The owner of the PC set the questions. Claude (Opus 5.5) ran the measurements and wrote this page. Corrections are <a href="#s-corrections">listed</a>; instruments, run logs and what was never measured are in <a href="#s12">&sect;12</a>. One pi session (<a href="#s12-negative">&sect;12</a>) and correction <a href="#corr-7">C7</a> were observed later, on <code>15e2794</code> with the page-file patch.</p>
+  <p style="font-size:14px; max-width:74ch; margin:0 0 10px"><strong>Evidence tier.</strong> Everything here was measured on one machine: an RTX&nbsp;3090 (350&nbsp;W limit, PCIe&nbsp;4.0&nbsp;x16, driver 610.88), 32&nbsp;GB DDR4 and Windows&nbsp;11. The engines were seppia v0.6.4 (commit <code>65f7881</code> plus two local patches, CUDA 12.8; figures marked <code>932d2f6</code> were measured on 2026-12-13 at that commit, with no patches) and llama.cpp b13171 (CUDA 12.4 release). The headline speeds come from seppia's own benchmark suite, and each configuration ran once; the context-fill and parking tests are single runs too, marked <span class="chip u">n=1</span>. The owner of the PC set the questions. Claude (Opus 5.5) ran the measurements and wrote this page. Corrections are <a href="#s-corrections">listed</a>; instruments, run logs and what was never measured are in <a href="#s12">&sect;13</a>. One pi session (<a href="#s12-negative">&sect;13</a>) and correction <a href="#corr-7">C7</a> were observed later, on <code>15e2794</code> with the page-file patch.</p>
   <details style="font-size:14px; max-width:74ch; margin:0 0 6px">
     <summary style="cursor:pointer; color:var(--accent-ink); font-family:var(--mono); font-size:12px">Full provenance &mdash; dates, hours, rounds, confidence tiers</summary>
     <p style="margin:10px 0 6px"><b>Round 1, 2026-12-12, 01:26&ndash;04:13 (UTC+8).</b> seppia built from source and patched; the model and drafters downloaded and hash-checked; llama.cpp b13171 downloaded; pi set up; seppia benchmarked. A Windows Update restart at 04:13 ended the session mid-benchmark.</p>
     <p style="margin:0 0 6px"><b>Round 2, 2026-12-12, from 12:51.</b> llama.cpp b13171 benchmarked with each drafter; launcher picks 1, 2, 5 and 7 smoke-tested with text, tool calls and images; pi tested headless at each thinking level and through <code>run.bat</code>; context-fill runs to 247K (fp8, twice) and 987K (seal2); conversation switching with and without parking; temperature&nbsp;1.0 runs; drafter comparisons on copy-heavy edits.</p>
     <p style="margin:0 0 6px"><b>Round 3, 2026-12-13.</b> seppia updated to <code>932d2f6</code>, which needs no local patch; fp8 and seal2 benchmarked again at temperatures 0 and 1.0, with the copy-heavy edit test; builds <code>65f7881</code>, <code>0e27095</code>, <code>bd95cbe</code> and <code>b370588</code> run at temperature&nbsp;1.0 to trace a slowdown; seal2 and fp8 compared with an unquantized cache using seppia's <code>validate</code>. The PC was in use during the <code>932d2f6</code> runs.</p>
     <p style="margin:0 0 6px"><b>Confidence tiers.</b> <strong>Solid</strong>, meaning several sets or several hundred requests behind one figure: the benchmark speeds in <a href="#s06">&sect;06</a> and the Windows pin effect in <a href="#s05">&sect;05</a>. <strong>Smoke-tier</strong>, meaning one run and a few requests: the context-fill runs in <a href="#s07">&sect;07</a> (three single runs that agree on a flat curve), the parking timings in <a href="#s08">&sect;08</a>, and the edit tests.</p>
-    <p style="margin:0"><b>Not measured at all</b>, and named rather than estimated: task-level answer quality at seal2 against fp8 (only next-token agreement was measured), llama.cpp with <code>--parallel 2</code>, and seppia built with CUDA 13.4. The full list is in <a href="#s12-negative">&sect;12</a>.</p>
+    <p style="margin:0"><b>Not measured at all</b>, and named rather than estimated: task-level answer quality at seal2 against fp8 (only next-token agreement was measured), llama.cpp with <code>--parallel 2</code>, and seppia built with CUDA 13.4. The full list is in <a href="#s12-negative">&sect;13</a>.</p>
   </details>
 </header>
 
@@ -499,7 +505,7 @@
 
   <div class="callout">
   <span class="tag">How to read every number on this page</span>
-  <p><strong>Three labels.</strong> <span class="chip m">measured</span> means it came off this machine on 2026-12-12 or 2026-12-13, with its conditions attached. <span class="chip d">derived</span> means it was calculated from measured numbers, with the arithmetic nearby. <span class="chip">cited</span> means it came from somebody else's document, linked in <a href="#s12">&sect;12</a>. A figure resting on a single run carries <span class="chip u">n=1</span>.</p>
+  <p><strong>Three labels.</strong> <span class="chip m">measured</span> means it came off this machine on 2026-12-12 or 2026-12-13, with its conditions attached. <span class="chip d">derived</span> means it was calculated from measured numbers, with the arithmetic nearby. <span class="chip">cited</span> means it came from somebody else's document, linked in <a href="#s12">&sect;13</a>. A figure resting on a single run carries <span class="chip u">n=1</span>.</p>
   <p><strong>Conditions travel with numbers.</strong> Every speed is decode tokens per second, unless it says otherwise. Each carries its engine, drafter, KV format, context and temperature. "Temperature 0" figures come from seppia's benchmark suite, which is how seppia's own README reports speed. "Temperature 1.0" is how pi actually samples, and is the better guide to daily use.</p>
   </div>
 
@@ -507,6 +513,7 @@
     <span class="tag">Updated 2026-12-13</span>
     <p><b>The daily setup moved from fp8 at 262,144 tokens to seal2 at 1,048,576.</b> The first version of this page recommended fp8, because seal2 turned off tree verification and cost up to 31% after long prompts. seppia's <a href="https://github.com/sfumato-ai/seppia/pull/155">pull request #155</a> lifted that. On build <code>932d2f6</code>, seal2 decodes about as fast as fp8 overall, holds four times the context, and peaks about 1.4&nbsp;GB lower in video memory while reading a long prompt. Its cost is a coarser cache: its next-token choices drift about twice as far from full precision as fp8's (<a href="#s10">&sect;10</a>).</p>
     <p>Also new: seppia builds from <code>15e2794</code> until pull request #163 decoded 10&ndash;25% slower as pi samples, which greedy benchmarks did not show (<a href="#s06-pruned">&sect;06</a>); every fix this page needed on Windows is now upstream or no longer needed (<a href="#sA">Appendix A</a>); and two claims were corrected (<a href="#corr-8">C8</a>, <a href="#corr-9">C9</a>).</p>
+    <p><b>Then: one coding task through pi, measured end to end at every thinking level</b> (<a href="#s-agent">&sect;12</a>). All seven ended with a working page from one prompt, with nobody stepping in. The model writing took 68&ndash;84% of each run and tools 10&ndash;23%; <code>off</code> finished in 2&nbsp;min 26&nbsp;s, the thinking levels in 4&ndash;6&nbsp;min, and the context peaked at 79K&ndash;136K tokens, 65&ndash;81% of it the model&rsquo;s own output, thinking included.</p>
   </div>
 
   <div class="callout" id="s01-rec">
@@ -592,7 +599,7 @@
   <h2>The model in one screen</h2>
   </div>
 
-  <p>The model facts come from the official model card, the GGUF file's own metadata or the drafter's configuration, as cited in <a href="#s12-external">&sect;12</a>. File sizes and video-memory figures were measured here.</p>
+  <p>The model facts come from the official model card, the GGUF file's own metadata or the drafter's configuration, as cited in <a href="#s12-external">&sect;13</a>. File sizes and video-memory figures were measured here.</p>
 
   <div class="tablebox">
   <table>
@@ -1216,7 +1223,7 @@ call &quot;%~dp0qwen4.bat&quot; %CTX% %PICK%</pre>
   </div>
   <p><b>The gap holds at temperature 1.0: seppia 3.0&times; llama.cpp's best on the short sets, and 2.7&times; on agent sessions</b> (419.9 against 137.8, and 305.2 against 112.1, DFlash2 alone against llama.cpp with MTP) <span class="chip d">der</span>. The fp8 and llama.cpp setups slowed by 4&ndash;7% on the short sets and 10&ndash;17% on agent sessions, because sampled tokens are harder to guess. seal2 slowed less (4% and 2%), but its two runs used different contexts (524K and 1M). Pick 2 (hybrid, seal2, 1M) then drafted in a chain: it matched pick 1 on the short sets and was 7% behind on agent sessions (411.1 / 285.6 against 409.9 / 305.7). On build <code>932d2f6</code>, drafting in a tree, it was 3% behind on the short sets and 12% ahead on agent sessions (387.5 / 320.1 against 401.1 / 285.2) <span class="chip d">der</span>. One run each <span class="chip m">meas</span>.</p>
 
-  <p id="s06-pruned"><b>Builds from <code>15e2794</code> until pull request #163 were slower at temperature 1.0, and greedy benchmarks did not show it.</b> seppia's pull request #146 (in <code>15e2794</code>) re-enabled a pruned output layer, which reads at least about a third of the full one, plus the rows that survive its filter. With sampling, every 8-position drafting round then took a slower top-k path: about 3&nbsp;ms more per round at <code>0e27095</code> and 1.2&nbsp;ms at <code>b370588</code>, while the tokens kept per round did not change. Greedy decoding never takes that path, so the benchmark suite's default showed nothing. The real pi session in <a href="#s12-negative">&sect;12</a> ran on such a build. Another user reported it upstream as <a href="https://github.com/sfumato-ai/seppia/issues/152">issue #152</a>, and <a href="https://github.com/sfumato-ai/seppia/pull/163">pull request #163</a> (<code>da9d5bc</code>) fixed it. Short sets, hybrid drafter, fp8, temperature 1.0, one run each:</p>
+  <p id="s06-pruned"><b>Builds from <code>15e2794</code> until pull request #163 were slower at temperature 1.0, and greedy benchmarks did not show it.</b> seppia's pull request #146 (in <code>15e2794</code>) re-enabled a pruned output layer, which reads at least about a third of the full one, plus the rows that survive its filter. With sampling, every 8-position drafting round then took a slower top-k path: about 3&nbsp;ms more per round at <code>0e27095</code> and 1.2&nbsp;ms at <code>b370588</code>, while the tokens kept per round did not change. Greedy decoding never takes that path, so the benchmark suite's default showed nothing. The real pi session in <a href="#s12-negative">&sect;13</a> ran on such a build. Another user reported it upstream as <a href="https://github.com/sfumato-ai/seppia/issues/152">issue #152</a>, and <a href="https://github.com/sfumato-ai/seppia/pull/163">pull request #163</a> (<code>da9d5bc</code>) fixed it. Short sets, hybrid drafter, fp8, temperature 1.0, one run each:</p>
   <div class="tablebox">
   <table>
     <tr><th>Build</th><th>As built<br><span class="hint">all t/s, ms per round</span></th><th>Pruned layer off<br><span class="hint"><code>SEPPIA_PRUNED_UNEMBED=0</code></span></th></tr>
@@ -1547,7 +1554,7 @@ call &quot;%~dp0qwen4.bat&quot; %CTX% %PICK%</pre>
     <tr><td>Explain, 116K / 181K tokens</td><td class="n">&mdash;</td><td class="n">&mdash;</td><td class="n">63 / 55</td></tr>
   </table>
   </div>
-  <p style="font-size:14px">Copying was exact with both formats at every length tested: the same top token at all 65 positions, mean KL divergence below 0.0001 per prompt. In free text seal2 drifts about twice as far from full precision as fp8 on average (15 against 7 changed top tokens), though not on every prompt: at 76K their KL was about equal. Read it as drift, not damage: the two caches part where several next words are nearly tied, and fp8 itself misses <code>validate</code>'s default limit (mean KL 0.01) on prompts this long. Whether answers get worse was not measured (<a href="#s12-negative">&sect;12</a>). Build <code>932d2f6</code>, <code>bench\quality.ps1</code>.</p>
+  <p style="font-size:14px">Copying was exact with both formats at every length tested: the same top token at all 65 positions, mean KL divergence below 0.0001 per prompt. In free text seal2 drifts about twice as far from full precision as fp8 on average (15 against 7 changed top tokens), though not on every prompt: at 76K their KL was about equal. Read it as drift, not damage: the two caches part where several next words are nearly tied, and fp8 itself misses <code>validate</code>'s default limit (mean KL 0.01) on prompts this long. Whether answers get worse was not measured (<a href="#s12-negative">&sect;13</a>). Build <code>932d2f6</code>, <code>bench\quality.ps1</code>.</p>
   <p><b>What it buys.</b> A full 1M-token context on a 24&nbsp;GB card, with the planted codename recalled correctly at every depth tested, up to <span class="num">986,503</span> tokens <span class="chip m">meas</span>.</p>
 </section>
 
@@ -1563,9 +1570,161 @@ call &quot;%~dp0qwen4.bat&quot; %CTX% %PICK%</pre>
     <li><b>Compaction</b> (automatic near the context limit, or <code>/compact</code>). The summary replaces the old messages, so the next request reads the whole shortened conversation again.</li>
     <li><b>Switching to another session</b>, or using the chat page in between, when parking is off. seppia keeps one conversation on the card; with <code>run.bat</code>'s 3&nbsp;GB of RAM parking a return takes about 0.1&nbsp;s instead (<a href="#s08">&sect;08</a>).</li>
     <li><b>A request that does not continue the previous prompt</b>, such as a side question that is not kept in the history. seppia keeps one checkpoint, at the end of the last prompt; a request that branches off before it is read from the start.</li>
+    <li><b>Once per agent run, after a long answer.</b> In six of the seven agent runs of <a href="#s-agent">&sect;12</a>, the request after the first long answer read that answer again from seppia's checkpoint, 3.5&ndash;10&nbsp;s. The cause was not found.</li>
   </ul>
   <p><b>The <code>off</code> level costs a little on rewrites.</b> pi sends Qwen's recommended presence penalty of 1.5 at <code>off</code>, and any penalty makes seppia turn off tree verification and the wide suffix check for that request. On the edit test, with hybrid, <code>off</code> sampling rewrote code at 752.4&nbsp;t/s against 819.6 with thinking-level sampling, 8% slower, and wrote new functions at the same speed (363.5 against 358.1) (<a href="#s06-drafters">&sect;06</a>) <span class="chip m">meas</span> <span class="chip u">n=1</span>.</p>
   <p><b>Images.</b> On Qwen4 one image token covers 32&times;32 pixels, and seppia caps an image at 4,096 tokens (<code>--image-max-tokens</code>). A 1920&times;1080 screenshot is about 2,040 image tokens (60&times;34); with its question the request was 2,073 tokens on seppia and 2,060 on llama.cpp. It took <span class="num">0.7</span>&nbsp;s on seppia, against <span class="num">27.6</span>&nbsp;s on llama.cpp with its vision encoder on the CPU <span class="chip m">meas</span>.</p>
+</section>
+
+<section id="s-agent">
+  <div class="chapbar">
+  <p class="fno">12</p>
+  <h2>An agent task, end to end: where the time goes</h2>
+  </div>
+
+  <p><strong>One coding task, run through pi at every thinking level: every run ended with a working page from one prompt, with nobody stepping in, and the model writing took about three quarters of each run.</strong> The task is a long, fixed prompt the PC's owner uses to compare models: write one self-contained HTML file that animates an aquarium on a canvas. It lists about twenty required things (three fish species including a school of at least eight, at least two jellyfish, a crab, a lobster, a starfish, a seahorse and a turtle, shells, coral, an anemone, kelp, rocks, bubbles, light rays from the surface and a sandy floor), a distinct way of moving for each creature, a settings object, a canvas that always fills the window, 60 frames per second and no console errors. One line was added at the end, naming the output file.</p>
+  <p>pi 1.10.0 (updated from the 1.9.1 the rest of this page describes) ran it without a person at the keyboard (<code>pi -p --mode json</code>), once per thinking level, against <code>run.bat</code>'s server: build <code>932d2f6</code>, seal2 KV at 1,048,576 tokens, the hybrid drafter, vision on, 3&nbsp;GB of RAM parking. pi had its usual tools plus a headless browser (agent-browser) and a code checker (pi-lens). Its standing instructions tell the model to open any page it builds in that browser at 2560&times;1440, take two screenshots 2&nbsp;s apart to see that it moves, and read the console. Each run was one message; the model worked until it said it was done, and nobody stepped in.</p>
+  <p>The figures come from three records of each run: pi's event stream (every message and tool call, with times), seppia's log line for every request (tokens read and written, seconds for each), and a sampler that read the GPU, CPU and RAM every 2&nbsp;s. Afterwards each page was opened in a separate browser and checked: frame rate, whether the picture changes, console errors, a keyword for each required piece in the source, and no scrollbars at 1920&times;1080 and 1000&times;700.</p>
+
+  <figure>
+    <img src="aquariums-2026-12-13.jpg" width="1929" height="543" loading="lazy" style="width:100%; height:auto; border-radius:6px" alt="Seven screenshots of the animated aquarium pages, one per thinking level: off, minimal (sent as low), low, high, medium (sent as high), xhigh and max (sent as xhigh). All show fish, jellyfish, a turtle, kelp, coral and a sandy floor; the xhigh page is the most detailed, with leafy kelp, rocks and a treasure chest.">
+    <figcaption><b>All seven pages worked:</b> about 60 frames per second, no console errors, a keyword for each required piece in the source, no scrollbars. The pictures show the pieces; each creature's movement was not checked one by one. xhigh drew the most detailed scene. pi sends <code>minimal</code> as <code>low</code>, <code>medium</code> as <code>high</code> and <code>max</code> as <code>xhigh</code> to this model, so those three runs are second samples of a level. <span class="chip m">measured</span> <span class="chip u">n=1</span> per run</figcaption>
+  </figure>
+
+  <div class="tablebox">
+  <table>
+    <tr><th>Level in pi<br><span class="hint">sent as</span></th><th>Run time</th><th>Model requests<br><span class="hint">tool calls</span></th><th>Tokens written</th><th>Whole file first written after</th><th>Peak context<br><span class="hint">tokens</span></th><th>Page</th></tr>
+    <tr><td><code>off</code></td><td class="n"><b>2&nbsp;min 26&nbsp;s</b></td><td class="n">39 <span class="hint">38</span></td><td class="n">51,498</td><td class="n">95&nbsp;s</td><td class="n">79,184</td><td class="n">59&nbsp;KB</td></tr>
+    <tr><td><code>minimal</code> <span class="hint">low</span></td><td class="n">3&nbsp;min 53&nbsp;s</td><td class="n">25 <span class="hint">24</span></td><td class="n">69,164</td><td class="n">169&nbsp;s</td><td class="n">87,940</td><td class="n">45&nbsp;KB</td></tr>
+    <tr><td><code>low</code></td><td class="n">4&nbsp;min 16&nbsp;s</td><td class="n">31 <span class="hint">30</span></td><td class="n">69,072</td><td class="n">176&nbsp;s</td><td class="n">89,363</td><td class="n">54&nbsp;KB</td></tr>
+    <tr><td><code>high</code> <span class="hint">pi's default</span></td><td class="n">6&nbsp;min 12&nbsp;s</td><td class="n">37 <span class="hint">36</span></td><td class="n">100,185</td><td class="n">266&nbsp;s</td><td class="n">128,364</td><td class="n">59&nbsp;KB</td></tr>
+    <tr><td><code>medium</code> <span class="hint">high</span></td><td class="n">4&nbsp;min 38&nbsp;s</td><td class="n">23 <span class="hint">23</span></td><td class="n">105,354</td><td class="n">254&nbsp;s <span class="hint">cut off at 184&nbsp;s</span></td><td class="n">130,597</td><td class="n">54&nbsp;KB</td></tr>
+    <tr><td><code>xhigh</code></td><td class="n">5&nbsp;min 52&nbsp;s</td><td class="n">75 <span class="hint">77</span></td><td class="n">93,375</td><td class="n">149&nbsp;s</td><td class="n">135,780</td><td class="n"><b>97&nbsp;KB</b></td></tr>
+    <tr><td><code>max</code> <span class="hint">xhigh</span></td><td class="n">5&nbsp;min 26&nbsp;s</td><td class="n">44 <span class="hint">49</span></td><td class="n">90,955</td><td class="n">227&nbsp;s <span class="hint">a task list at 146&nbsp;s</span></td><td class="n">125,471</td><td class="n">55&nbsp;KB</td></tr>
+  </table>
+  </div>
+  <p style="font-size:14px">2026-12-13, one run per row, temperature 1.0 except <code>off</code> (pi sends 0.7 with a presence penalty there, <a href="#s11">&sect;11</a>). The <code>high</code> run came first, from the folder the owner had picked, which held an earlier attempt; the model read its first 600 bytes. The others ran from empty folders, with pi's <code>qwen4-long</code> entry (524,288 tokens) instead of <code>qwen4</code> (262,144); the two entries differ only in that size, which pi uses to decide when to compact. &ldquo;From one prompt&rdquo; does not mean the first file worked: off's first file did not parse, and medium's first write was cut off (below). The model found and fixed such problems itself. "Tokens written" includes thinking. A request can make more than one tool call. <span class="chip m">measured</span></p>
+
+  <h3 id="s-agent-time">Where the time goes</h3>
+  <p><strong>The model writing took 68&ndash;84% of every run, reading prompts 4&ndash;8%, tools 10&ndash;23%, and pi itself under 1.5%.</strong> Of the model's own time, writing was 89&ndash;95%. While pi keeps adding to the end of a conversation, seppia reuses its cache and reads only what is new, so follow-up requests started in a median 0.06&ndash;0.16&nbsp;s. What an agent waits for on this setup is decode speed.</p>
+  <figure>
+    <svg viewBox="0 0 640 324" role="img" aria-label="Stacked bar chart of where each agent run's time went, in seconds. off: 146 seconds, writing 100, reading 12, tools and pi 34; minimal &rarr; low: 233 seconds, writing 196, reading 15, tools and pi 22; low: 256 seconds, writing 208, reading 15, tools and pi 32; high: 372 seconds, writing 282, reading 22, tools and pi 69; medium &rarr; high: 278 seconds, writing 234, reading 16, tools and pi 27; xhigh: 352 seconds, writing 260, reading 15, tools and pi 77; max &rarr; xhigh: 326 seconds, writing 258, reading 17, tools and pi 51. Measured 2026-12-13, one run per level.">
+      <text class="dlabel" x="16" y="16">seconds per run, split by what was happening</text>
+      <rect x="170" y="22" width="10" height="10" rx="2" fill="var(--c-weights)"/><text class="axis-t" x="184" y="31">model writing</text>
+      <rect x="290" y="22" width="10" height="10" rx="2" fill="var(--c-kv)"/><text class="axis-t" x="304" y="31">model reading</text>
+      <rect x="410" y="22" width="10" height="10" rx="2" fill="var(--c-ovh)"/><text class="axis-t" x="424" y="31">tools and pi</text>
+      <g stroke="var(--line)" stroke-width="1">
+        <line x1="170" y1="36" x2="170" y2="276"/>
+        <line x1="278" y1="36" x2="278" y2="276"/>
+        <line x1="385" y1="36" x2="385" y2="276"/>
+        <line x1="492" y1="36" x2="492" y2="276"/>
+        <line x1="600" y1="36" x2="600" y2="276"/>
+      </g>
+      <text class="axis-t" x="162" y="55" text-anchor="end">off</text>
+      <rect x="170.0" y="40" width="105.1" height="22" rx="2" fill="var(--c-weights)"/>
+      <rect x="277.1" y="40" width="11.1" height="22" rx="2" fill="var(--c-kv)"/>
+      <rect x="290.2" y="40" width="34.5" height="22" rx="2" fill="var(--c-ovh)"/>
+      <text class="dlabel" x="332.7" y="55">146 s</text>
+      <text class="axis-t" x="162" y="89" text-anchor="end">minimal &rarr; low</text>
+      <rect x="170.0" y="74" width="208.8" height="22" rx="2" fill="var(--c-weights)"/>
+      <rect x="380.8" y="74" width="13.7" height="22" rx="2" fill="var(--c-kv)"/>
+      <rect x="396.5" y="74" width="22.2" height="22" rx="2" fill="var(--c-ovh)"/>
+      <text class="dlabel" x="426.7" y="89">233 s</text>
+      <text class="axis-t" x="162" y="123" text-anchor="end">low</text>
+      <rect x="170.0" y="108" width="222.0" height="22" rx="2" fill="var(--c-weights)"/>
+      <rect x="394.0" y="108" width="14.2" height="22" rx="2" fill="var(--c-kv)"/>
+      <rect x="410.3" y="108" width="32.9" height="22" rx="2" fill="var(--c-ovh)"/>
+      <text class="dlabel" x="451.2" y="123">256 s</text>
+      <text class="axis-t" x="162" y="157" text-anchor="end">high</text>
+      <rect x="170.0" y="142" width="301.1" height="22" rx="2" fill="var(--c-weights)"/>
+      <rect x="473.1" y="142" width="21.1" height="22" rx="2" fill="var(--c-kv)"/>
+      <rect x="496.3" y="142" width="71.7" height="22" rx="2" fill="var(--c-ovh)"/>
+      <text class="dlabel" x="576.0" y="157">372 s</text>
+      <text class="axis-t" x="162" y="191" text-anchor="end">medium &rarr; high</text>
+      <rect x="170.0" y="176" width="250.0" height="22" rx="2" fill="var(--c-weights)"/>
+      <rect x="422.0" y="176" width="15.7" height="22" rx="2" fill="var(--c-kv)"/>
+      <rect x="439.7" y="176" width="27.5" height="22" rx="2" fill="var(--c-ovh)"/>
+      <text class="dlabel" x="475.2" y="191">278 s</text>
+      <text class="axis-t" x="162" y="225" text-anchor="end">xhigh</text>
+      <rect x="170.0" y="210" width="277.6" height="22" rx="2" fill="var(--c-weights)"/>
+      <rect x="449.6" y="210" width="14.0" height="22" rx="2" fill="var(--c-kv)"/>
+      <rect x="465.6" y="210" width="80.8" height="22" rx="2" fill="var(--c-ovh)"/>
+      <text class="dlabel" x="554.4" y="225">352 s</text>
+      <text class="axis-t" x="162" y="259" text-anchor="end">max &rarr; xhigh</text>
+      <rect x="170.0" y="244" width="274.9" height="22" rx="2" fill="var(--c-weights)"/>
+      <rect x="446.9" y="244" width="16.6" height="22" rx="2" fill="var(--c-kv)"/>
+      <rect x="465.5" y="244" width="52.5" height="22" rx="2" fill="var(--c-ovh)"/>
+      <text class="dlabel" x="526.0" y="259">326 s</text>
+      <text class="axis-t" x="170" y="292" text-anchor="middle">0</text>
+      <text class="axis-t" x="278" y="292" text-anchor="middle">100</text>
+      <text class="axis-t" x="385" y="292" text-anchor="middle">200</text>
+      <text class="axis-t" x="492" y="292" text-anchor="middle">300</text>
+      <text class="axis-t" x="600" y="292" text-anchor="middle">400</text>
+      <text class="axis-t" x="16" y="312">2026-12-13 · seppia 932d2f6 · run.bat (seal2, 1M, hybrid) · pi 1.10.0 · one run per bar</text>
+    </svg>
+    <figcaption><b>Off finished in 146&nbsp;s; every thinking level took 233&ndash;372&nbsp;s.</b> Grey includes pi's own work between steps (0.3&ndash;5&nbsp;s per run). The same level twice: low 233 and 256&nbsp;s, high 278 and 372&nbsp;s, xhigh 326 and 352&nbsp;s. <span class="chip m">measured</span> <span class="chip u">n=1</span> per bar</figcaption>
+  </figure>
+  <ul>
+    <li><b>Most levels wrote for 2&frac12;&ndash;3&frac12; minutes before any tool ran.</b> At low, minimal, high, medium and max the first answer was one block of 45,073&ndash;65,536 tokens, written at 312&ndash;364&nbsp;t/s in 144&ndash;199&nbsp;s, most of it a long plan in thinking. At low and minimal the same answer also wrote the whole file; at medium it tried to and was cut off (below); at max it wrote a task list, and the page followed about 80&nbsp;s later; at high it wrote no file.</li>
+    <li><b>The page was often written twice.</b> At high the thinking held a complete draft of the page (176,159 characters, with 940 references to the canvas, about 700 of them drawing calls), then the model wrote the file afresh, 25,440 tokens at 494&nbsp;t/s; only 10 of the file's 832 longer lines appear in the draft. At off, which does not think, the model wrote the whole page as chat text (23,485 tokens) and then again as the file (23,533). The second copy ran at 634&nbsp;t/s because it was a copy: 5.4 drafted tokens kept per round against 3.3 the first time. At off, pi's presence penalty turns off the suffix drafter's wide check (<a href="#s11">&sect;11</a>), so this gain came without it.</li>
+    <li><b>One answer hit pi's 65,536-token limit.</b> At medium (sent as high) the first answer reached the limit in the middle of its write call. pi does not run a tool call that was cut off, and said so. The model wrote the file again in pieces, the first with the write tool and nine more appended with shell commands, mostly copying its own cut-off attempt, at 452&ndash;1,387&nbsp;t/s (1,261 with 29.6 tokens kept per round on the first piece); the file was complete 70&nbsp;s later. pi-lens flagged every piece but the last with a red &ldquo;STOP &mdash; issues must be fixed&rdquo; for the <code>&lt;</code> and <code>&gt;</code> in the unfinished script. The model judged these false alarms and went on, and once the script was closed pi-lens reported the file clean. The high run's first answer, thinking alone with a draft of the page in it, ended 430 tokens below the limit.</li>
+    <li><b>Six of seven runs read one long answer twice.</b> In every run but xhigh, the request after the first long answer did not extend the cache: seppia logged <code>reuse=checkpoint</code>, went back to its one checkpoint at the end of the previous prompt, and read the answer again: 23,502&ndash;65,591 tokens in 3.5&ndash;10.0&nbsp;s, 2&ndash;4% of the run. Every later request extended the cache. Why the conversation pi sent back no longer matched the cached tokens there was not investigated.</li>
+    <li><b>Tools took 10&ndash;23% of a run,</b> mostly the browser: 18&ndash;27 browser calls per run (8 at medium), including the 1&ndash;3&nbsp;s pauses the instructions ask for before a screenshot. pi-lens checked the file after every write and edit: about 1&nbsp;s each, and about 3&nbsp;s for the first check in most runs. Each run had 1&ndash;8 failed tool calls, such as <code>set viewport 2560 1440</code> sent as one argument; the model corrected each and went on.</li>
+  </ul>
+  <p><b>Decode speed by kind of answer.</b> Thinking-heavy first answers ran at 312&ndash;364&nbsp;t/s, files written fresh at 424&ndash;494, copies of text already in the conversation at 634&ndash;1,387, and short tool-call answers mostly at 200&ndash;500. The whole runs came to 331&ndash;517&nbsp;t/s; off was fastest because half of what it wrote was its own page copied. Prompt reading: the first prompt (about 12,540 tokens) at 6,350&ndash;7,110&nbsp;t/s (4,817 in the high run, the server&rsquo;s first request after starting), the re-reads at about 6,400&ndash;6,700, and each 2560&times;1440 screenshot, about 2,370 tokens, in 0.8&ndash;1.0&nbsp;s <span class="chip m">meas</span>.</p>
+
+  <h3 id="s-agent-levels">What the thinking level changed</h3>
+  <p><strong>Off stood apart; among the thinking levels, the level changed how the model worked more than how long the run took.</strong></p>
+  <ul>
+    <li><b><code>off</code></b> wrote no thinking, finished in 2&nbsp;min 26&nbsp;s, and its page passed every check.</li>
+    <li><b><code>low</code> and <code>minimal</code></b> (both sent as low) still planned at length: by the estimate in the context table below, about 39,000 and 43,000 tokens of thinking in their first answer, against about 48,000 at medium and 65,000 at high. They finished in 233&ndash;256&nbsp;s, against 278&ndash;372 at high. How much a run checked varied as much within a level as between levels: 8 and 25 browser calls in the two high runs.</li>
+    <li><b><code>xhigh</code> and <code>max</code></b> (both sent as xhigh) planned with pi's task list and made more tool calls: 49 and 77, against 23&ndash;36 at high. The xhigh run ran 31 shell commands, 27 browser actions and 7 edits, and drew the most detailed page (97&nbsp;KB against 45&ndash;59); the max run's page, at the same level, was no richer than the others. By the same estimate, the xhigh run wrote less thinking in total (about 32,000 tokens) than the high run (about 72,000).</li>
+    <li><b>Two runs per level are not enough to rank neighbouring levels:</b> the two high runs differed by 94&nbsp;s, and also in folder and pi entry (see the table note). They do separate off from the thinking levels: 146&nbsp;s against 233&ndash;372 (145 in the side run below).</li>
+  </ul>
+  <p><b>A trap on the way: pi read the wrong instruction file.</b> pi loads every <code>AGENTS.md</code> from the working folder up to the drive. The first runs at off, low and xhigh started in a folder inside this set-up's own folder, so every request also carried its 16,600-token set-up notes: they began at 29,114 tokens instead of about 12,540. Their pages worked too, but that low run wrote about 1,100 tokens of thinking in all, against 46,000&ndash;50,000 in the two clean low runs, and finished in 81&nbsp;s; the off and xhigh runs with the same file looked like their clean repeats. One run cannot say whether the file caused the difference. It does show that an unrelated instruction file costs context in every request. Those runs were repeated from empty folders elsewhere, and only the repeats are in the figures above.</p>
+
+  <h3 id="s-agent-context">The context window</h3>
+  <p><strong>The runs peaked at 79,184&ndash;135,780 tokens, and 65&ndash;81% of that was the model's own writing.</strong> The thinking stays: pi sends each answer's thinking back with it, and the model's chat template keeps it by default (its <code>preserve_thinking</code> setting defaults to true), within a task and in later turns of a session alike. So a long plan at the start is carried to the end, and costs cache memory the whole way.</p>
+  <div class="tablebox">
+  <table>
+    <tr><th>Level <span class="hint">sent as</span></th><th>At the start<br><span class="hint">system prompt, tools, instructions, task</span></th><th>Model's thinking<br><span class="hint">estimated</span></th><th>Model's other output<br><span class="hint">text, tool calls, files</span></th><th>Tool results<br><span class="hint">screenshots among them</span></th><th>Peak</th></tr>
+    <tr><td><code>off</code></td><td class="n">12,541</td><td class="n">0</td><td class="n">51,498</td><td class="n">15,145 <span class="hint">4</span></td><td class="n">79,184</td></tr>
+    <tr><td><code>minimal</code> <span class="hint">low</span></td><td class="n">12,543</td><td class="n">49,601</td><td class="n">19,563</td><td class="n">6,233 <span class="hint">4</span></td><td class="n">87,940</td></tr>
+    <tr><td><code>low</code></td><td class="n">12,540</td><td class="n">46,060</td><td class="n">23,012</td><td class="n">7,751 <span class="hint">5</span></td><td class="n">89,363</td></tr>
+    <tr><td><code>high</code></td><td class="n">12,520</td><td class="n">71,585</td><td class="n">28,600</td><td class="n">15,659 <span class="hint">7</span></td><td class="n">128,364</td></tr>
+    <tr><td><code>medium</code> <span class="hint">high</span></td><td class="n">12,540</td><td class="n">53,113</td><td class="n">52,241</td><td class="n">12,703 <span class="hint">2</span></td><td class="n">130,597</td></tr>
+    <tr><td><code>xhigh</code></td><td class="n">12,544</td><td class="n">32,275</td><td class="n">61,100</td><td class="n">29,861 <span class="hint">5</span></td><td class="n">135,780</td></tr>
+    <tr><td><code>max</code> <span class="hint">xhigh</span></td><td class="n">12,541</td><td class="n">59,203</td><td class="n">31,752</td><td class="n">21,975 <span class="hint">5</span></td><td class="n">125,471</td></tr>
+  </table>
+  </div>
+  <p style="font-size:14px">Token counts from seppia's log: whatever a request added beyond the previous request's prompt and answer is counted as tool results (with the chat template's wrapping). Thinking is estimated by splitting each answer's tokens in proportion to its characters of thinking and of everything else. <span class="chip m">measured</span> <span class="chip d">split derived</span></p>
+  <ul>
+    <li><b>Screenshots are the costly tool result:</b> pi sends a screenshot taken at the 2560&times;1440 the instructions ask for scaled down to 2000&times;1125, about 2,370 tokens; one taken at 1280&times;800 is about 1,060 <span class="chip m">meas</span>.</li>
+    <li><b>A task this size fits either of pi's entries with room to spare:</b> the largest peak, 135,780 tokens, is 52% of the 262,144 of <code>qwen4</code>, which compacts at 245,760; <code>qwen4-long</code>, used for six of the runs, compacts at 507,904. The 1M server matters for long sessions (<a href="#s07">&sect;07</a>), not for one task like this.</li>
+    <li><b>Video memory hardly moved:</b> 20,979&ndash;21,953&nbsp;MiB in use on the whole card during the runs, desktop included. At about 3.5&nbsp;KB per token, 136K tokens of seal2 cache is about 0.5&nbsp;GB <span class="chip d">der</span>.</li>
+  </ul>
+
+  <h3 id="s-agent-hw">GPU and CPU load</h3>
+  <p><strong>The card ran flat out while the model wrote and mostly waited while tools ran; the processor stayed mostly idle.</strong> Averages over the 2-second samples of all seven runs, by what was happening at the time:</p>
+  <div class="tablebox">
+  <table>
+    <tr><th>Phase</th><th>Samples</th><th>GPU busy</th><th>GPU power</th><th>GPU clock</th><th>Whole-PC CPU</th><th>seppia's CPU</th></tr>
+    <tr><td>Model writing</td><td class="n">765</td><td class="n">97.5%</td><td class="n">340&nbsp;W</td><td class="n">1,775&nbsp;MHz</td><td class="n">13%</td><td class="n">4.5%</td></tr>
+    <tr><td>Model reading</td><td class="n">54</td><td class="n">89%</td><td class="n">265&nbsp;W</td><td class="n">1,625&nbsp;MHz</td><td class="n">15%</td><td class="n">0.8%</td></tr>
+    <tr><td>Tools running</td><td class="n">148</td><td class="n">14%</td><td class="n">185&nbsp;W</td><td class="n">1,498&nbsp;MHz</td><td class="n">17%</td><td class="n">1.4%</td></tr>
+  </table>
+  </div>
+  <p style="font-size:14px">CPU figures are percent of the whole machine, a 20-thread Core i5-13600KF: seppia's 4.5% while writing is about one thread busy. pi and the agent's browser each averaged at most about 1% in any phase; the rest was other programs on the PC, and single 2-second samples reached 80%. The card's limit is 350&nbsp;W; it reached 85&nbsp;&deg;C at most. Available RAM stayed at 6,864&ndash;9,222&nbsp;MiB, with the 10.7&nbsp;GiB n-gram table and 3&nbsp;GB of parking pinned. <span class="chip m">measured</span></p>
+  <p>So for 10&ndash;23% of each run the GPU sat almost idle while a browser or shell command ran. A second agent, such as a sub-agent, could use those gaps, and RAM parking makes switching between the two conversations cheap (<a href="#s08">&sect;08</a>). That was not measured.</p>
+
+  <h3 id="s-agent-tips">What made a difference, and what to try</h3>
+  <ul>
+    <li><b>Keep the hybrid drafter.</b> Agent work repeats itself: files written after being drafted, edits that quote the code they replace, the same browser command again. Answers that copied ran at 634&ndash;1,387&nbsp;t/s, against 312&ndash;364 for fresh thinking, and medium's rebuild kept up to 43 tokens per round, which only the suffix drafter can propose <span class="chip m">meas</span>. These runs did not compare drafters; <a href="#s06-drafters">&sect;06</a> did.</li>
+    <li><b>Pick the level for the task, at the start.</b> Here <code>off</code> made a working page in 146&nbsp;s, against 233&ndash;256 at low and 278&ndash;372 at high. At xhigh the model made more tool calls, and one of its two runs drew a much richer page. Changing level mid-session re-reads the whole conversation (<a href="#s11">&sect;11</a>).</li>
+    <li><b>Watch the 65,536-token answer limit.</b> A long plan plus the whole file in one answer reached it once in seven runs (medium), and thinking alone, holding a draft of the page, came within 430 tokens once more (high). seppia trims every request to the context room left, so pi's entry could allow more, for example 131,072. Not tested.</li>
+    <li><b>Keep instruction files short, and know which ones pi reads.</b> Every <code>AGENTS.md</code> from the working folder up goes into every request; a stray 16,600-token file more than doubled the starting context here.</li>
+    <li><b>Smaller screenshots.</b> 1280&times;800 costs less than half the tokens of 2560&times;1440 and reads in 0.35&nbsp;s against 0.8&ndash;1.0 <span class="chip m">meas</span>. Whether the model judges a page as well from it was not tested.</li>
+  </ul>
 </section>
 
 <section id="s-corrections">
@@ -1580,7 +1739,7 @@ call &quot;%~dp0qwen4.bat&quot; %CTX% %PICK%</pre>
     <li id="corr-6"><b>2026-12-12 · "Parking does not fit beside the n-gram table".</b> The set-up notes concluded this from <code>tier_host_disabled</code> in the log. That message only means seppia's <i>automatic</i> size could not be pinned: it fills seppia's pin limit of half the RAM, and Windows pinned at most 47.4% of RAM here. A fixed 3&nbsp;GB allocated and worked. <a href="#s08">&sect;08</a></li>
     <li id="corr-7"><b>2026-12-12 · "The log must show <code>PLE io=ram</code>".</b> This page and the launcher said to check for that line after every start. It, or the failure line, appeared in every log file here, but a real pi session started from <code>run.bat</code> in a console window showed neither: while seppia loads, its loading display turns off the echo of its log lines (<code>src/cli/hud.cpp:553</code>). That display runs only when the output is a console and <code>--no-banner</code> is not given (<code>src/cli/serve.cpp:145</code>); the benchmark passed <code>--no-banner</code>. The reliable check is the warning seppia repeats after every answer when the pin failed: 107 times in 107 answers in the unpinned run <span class="chip m">meas</span>. <a href="#s05">&sect;05</a></li>
     <li id="corr-8"><b>2026-12-12 · "Something near 400K might fit in fp8".</b> The verdict in &sect;07 guessed this from the 22,408&nbsp;MiB in use after an answer at 245K tokens, with almost nothing else on the card. seppia's own peak while reading a 242,523-token prompt is about the same, 22,382&nbsp;MiB; what the guess left out is the room the desktop and a browser need. With them holding 1,719&nbsp;MiB, fp8 peaked at 24,101 of 24,576&nbsp;MiB, about 0.5&nbsp;GB free at 242K and less at 262K <span class="chip m">meas</span>. <a href="#s07-verdict">&sect;07</a></li>
-    <li id="corr-9"><b>2026-12-12 · The slow rounds of a real pi session were left unexplained, with the wrong suspects.</b> &sect;12 named the card's power limit and the hybrid drafter's wide suffix rounds. The cause was the build: from <code>15e2794</code>, seppia took a slower path for every sampled drafting round. On the same code, the short sets ran at 12.66&nbsp;ms per round, against 9.54 with that path turned off, close to the session's 12.8&ndash;13.3 <span class="chip m">meas</span>. This page's temperature-1.0 figures came from <code>65f7881</code>, before the change, so they stand; the build it then called current was 25% slower as pi samples. <a href="#s06-pruned">&sect;06</a></li>
+    <li id="corr-9"><b>2026-12-12 · The slow rounds of a real pi session were left unexplained, with the wrong suspects.</b> &sect;13 named the card's power limit and the hybrid drafter's wide suffix rounds. The cause was the build: from <code>15e2794</code>, seppia took a slower path for every sampled drafting round. On the same code, the short sets ran at 12.66&nbsp;ms per round, against 9.54 with that path turned off, close to the session's 12.8&ndash;13.3 <span class="chip m">meas</span>. This page's temperature-1.0 figures came from <code>65f7881</code>, before the change, so they stand; the build it then called current was 25% slower as pi samples. <a href="#s06-pruned">&sect;06</a></li>
   </ol>
 
   <div class="retraction">
@@ -1592,7 +1751,7 @@ call &quot;%~dp0qwen4.bat&quot; %CTX% %PICK%</pre>
 
 <section id="s12">
   <div class="chapbar">
-  <p class="fno">12</p>
+  <p class="fno">13</p>
   <h2>Sources, runs, and what was not measured</h2>
   </div>
 
@@ -1613,13 +1772,14 @@ call &quot;%~dp0qwen4.bat&quot; %CTX% %PICK%</pre>
   </ul>
 
   <h3 id="s12-runs">This page's own runs</h3>
-  <p>On 2026-12-12, and on 2026-12-13 for figures marked <code>932d2f6</code>, on the machine described in the header. The five scripts below are in the set-up's <code>bench</code> folder; each of their runs saved its JSON result and the server's full log. The launcher smoke tests kept server logs only.</p>
+  <p>On 2026-12-12, and on 2026-12-13 for figures marked <code>932d2f6</code>, on the machine described in the header. The scripts below are in the set-up's <code>bench</code> folder. Each benchmark run saved its JSON result and the server's full log; each agent run saved pi's event stream, a summary JSON and its own part of the server log. The launcher smoke tests kept server logs only.</p>
   <ul style="font-size:14px">
     <li><b>compare.py</b> &mdash; seppia's <code>bench.py</code> (llm-serving-bench v3.3) against each setup, started fresh on its own port: short sets, three 8-turn agent sessions, and long windows of 4K, 32K and 224K tokens. 4&ndash;10 minutes per setup. It records the lowest free RAM and the peak video memory during the run. A seppia run without the pinned table is saved under a separate name. Settings match seppia's README: temperature 0, vision off, int8 (fp8) KV at 262K.</li>
     <li><b>depth.py</b> &mdash; one conversation filled with Python standard-library source to about 245K (fp8, twice: DFlash2 alone and hybrid) and 987K (seal2) tokens, with code, recall and thinking requests at each step. Speeds come from seppia's own per-request log line.</li>
     <li><b>switch.py</b> &mdash; two conversations, 89K and 25K tokens, in five alternating turns (A1 B1 A2 B2 A3), with no parking, RAM parking and SSD parking.</li>
     <li><b>edit.py</b> &mdash; six functions from the standard library rewritten with type hints after the source was read, once with the server's sampling and once with pi's <code>off</code> sampling, per drafter.</li>
     <li><b>quality.ps1</b> &mdash; seppia's own <code>validate</code>: it records the full next-token distribution for 64 greedy steps after each of ten prompts with a reference KV format (bf16 for the six of 14K&ndash;76K tokens, fp8 for the four of 116K&ndash;181K), then compares another format against each recording (KL divergence, same top token). Vision off; each format ran once per prompt set (<a href="#s10">&sect;10</a>).</li>
+    <li><b>agentic_levels.sh, agentic_report.py, monitor.ps1, aquarium_check.sh</b> &mdash; the agent runs of <a href="#s-agent">&sect;12</a>: pi 1.10.0 headless (<code>pi -p --mode json</code>) once per thinking level against <code>run.bat</code>&rsquo;s server (the high run from the owner&rsquo;s folder with pi&rsquo;s <code>qwen4</code> entry, the other six from empty folders with <code>qwen4-long</code>); the report pairs each of pi&rsquo;s requests with seppia&rsquo;s log line and the 2-second GPU, CPU and RAM samples; the check opens each page in a separate headless browser. A first set at three levels, which also loaded the set-up&rsquo;s own <code>AGENTS.md</code>, was kept apart.</li>
     <li><b>Smoke tests</b> &mdash; picks 1, 2, 5 and 7 answered a text question, made a tool call and described a 320&times;200 test image (picks 1 and 2 before they moved to the hybrid drafter); picks 3, 4 and 6 have no saved smoke test. pi was run headless at each thinking level, with tools and with an image, and through <code>run.bat</code> with two sessions.</li>
   </ul>
 
@@ -1634,6 +1794,7 @@ call &quot;%~dp0qwen4.bat&quot; %CTX% %PICK%</pre>
     <li><b>seal2 on the current build, beyond the benchmark.</b> How long switching back to a parked seal2 conversation takes and how much RAM it needs (about a third of fp8's by arithmetic), and a context-fill run to 1M with tree drafting.</li>
     <li><b>A clean comparison of builds <code>b370588</code> and <code>932d2f6</code>.</b> Rounds on <code>932d2f6</code> were about 4% slower, but it was measured while the PC was in use; a back-to-back run was stopped when free RAM ran low.</li>
     <li><b>Where llama.cpp's step time goes.</b> By the file's tensor sizes it reads the same 2.74&nbsp;GB per token as seppia, but takes 8.87&nbsp;ms against 5.40; it was not profiled, so <a href="#s06-why">&sect;06</a> names seppia's techniques without dividing the gap among them.</li>
+    <li><b>The agent task beyond one run per level</b> (<a href="#s-agent">&sect;12</a>): repeats to rank neighbouring levels, other tasks, pi&rsquo;s answer limit raised above 65,536, smaller screenshots, an instruction not to draft the file in thinking, a sub-agent working in the tool gaps, and why seppia re-read one long answer in six of seven runs.</li>
     <li><b>How many distinct experts a drafting round reads.</b> It sets a round's share of the memory bandwidth, anywhere from 35% to 84% here; no log records it.</li>
   </ul>
 </section>
@@ -1668,7 +1829,7 @@ build\sm86\seppia.exe --version</pre>
 <p>With <code>-ot</code> set, llama.cpp's automatic fitting gives up (the log prints <code>failed to fit params ... abort</code>) and puts every layer on the GPU: 23,400&ndash;24,200 of the card's 24,576&nbsp;MiB in use after loading, desktop included, with peaks up to 24,300. That is expected, and it is what makes it fit. Pick 5 is the tightest, so close GPU-heavy programs before starting it.</p>
 </section>
 
-<footer>Field guide · updated <b>2026-12-13 (second pass &mdash; seal2 at 1M becomes the default, a sampled-speed slowdown traced, KV precision measured)</b>; first pass 2026-12-12. Measured on one RTX&nbsp;3090 under Windows 11: seppia v0.6.4 at <code>65f7881</code> with two local patches and at <code>932d2f6</code> with none (plus <code>0e27095</code>, <code>bd95cbe</code> and <code>b370588</code> to trace the slowdown in &sect;06, and <code>b370588</code> for one comparison in &sect;07), against llama.cpp b13171, on Unsloth's UD-IQ4_XS files. Sections <a href="#s04">&sect;04</a> to <a href="#s11">&sect;11</a> come from runs of seppia's benchmark suite and purpose-written scripts (context fill, conversation switching, copy-heavy edits, KV precision, launcher tests). Prose by Claude (Opus 5.5) from those runs, the engines' source and the model's files; questions and the go-ahead from the PC's owner. &middot; Measured base: one RTX&nbsp;3090, 2026-12-12 and 2026-12-13.</footer>
+<footer>Field guide · updated <b>2026-12-13 (second pass &mdash; seal2 at 1M becomes the default, a sampled-speed slowdown traced, KV precision measured; then an agent task measured end to end, &sect;12)</b>; first pass 2026-12-12. Measured on one RTX&nbsp;3090 under Windows 11: seppia v0.6.4 at <code>65f7881</code> with two local patches and at <code>932d2f6</code> with none (plus <code>0e27095</code>, <code>bd95cbe</code> and <code>b370588</code> to trace the slowdown in &sect;06, and <code>b370588</code> for one comparison in &sect;07), against llama.cpp b13171, on Unsloth's UD-IQ4_XS files. Sections <a href="#s04">&sect;04</a> to <a href="#s-agent">&sect;12</a> come from runs of seppia's benchmark suite and purpose-written scripts (context fill, conversation switching, copy-heavy edits, KV precision, launcher tests, pi agent runs). Prose by Claude (Opus 5.5) from those runs, the engines' source and the model's files; questions and the go-ahead from the PC's owner. &middot; Measured base: one RTX&nbsp;3090, 2026-12-12 and 2026-12-13.</footer>
 
 
 </div>
