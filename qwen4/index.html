@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Qwen4-35B-A3B on an RTX 3090: seppia vs llama.cpp, drafters, 262K vs 1M context, measured</title>
-<meta name="description" content="Qwen4-35B-A3B served locally on one 24 GB RTX 3090 under Windows 11 for a coding agent: seppia against llama.cpp, MTP against DFlash2, fp8 against seal2 KV, speed as the context fills to a million tokens, and conversation parking. Measured 2026-12-12.">
+<meta name="description" content="Qwen4-35B-A3B served locally on one 24 GB RTX 3090 under Windows 11 for a coding agent: seppia against llama.cpp, MTP against DFlash2, fp8 against seal2 KV, speed as the context fills to a million tokens, and conversation parking. Measured 2026-12-12 and 2026-12-13.">
 <meta property="og:type" content="article">
 <meta property="og:title" content="Qwen4-35B-A3B on a 24 GB RTX 3090, measured">
 <meta property="og:description" content="seppia decoded three times as fast as llama.cpp, speed stayed flat to 247K tokens, and a million tokens fit on the card. What each setting costs, and the launcher to copy.">
@@ -468,14 +468,15 @@
 <header>
   <p class="eyebrow">Field guide · Local inference</p>
   <h1>Qwen4-35B-A3B on a 24&nbsp;GB RTX&nbsp;3090: seppia, llama.cpp, and the settings for a coding agent</h1>
-  <p class="lede">Qwen's 35B mixture-of-experts model, run locally on one RTX&nbsp;3090 under Windows 11 for the pi coding agent. It was measured on 2026-12-12 with two engines, four drafter setups, two KV-cache formats and contexts up to a million tokens. The launcher to copy is in <a href="#s04">&sect;04</a>, and every recommendation carries the measurement behind it.</p>
-  <p style="font-size:14px; max-width:74ch; margin:0 0 10px"><strong>Evidence tier.</strong> Everything here was measured on one machine: an RTX&nbsp;3090 (350&nbsp;W limit, PCIe&nbsp;4.0&nbsp;x16, driver 610.88), 32&nbsp;GB DDR4 and Windows&nbsp;11. The engines were seppia v0.6.4 (commit <code>65f7881</code> plus two local patches, CUDA 12.8) and llama.cpp b13171 (CUDA 12.4 release). The headline speeds come from seppia's own benchmark suite, and each configuration ran once; the context-fill and parking tests are single runs too, marked <span class="chip u">n=1</span>. The owner of the PC set the questions. Claude (Opus 5.5) ran the measurements and wrote this page. Corrections are <a href="#s-corrections">listed</a>; instruments, run logs and what was never measured are in <a href="#s12">&sect;12</a>. One pi session (<a href="#s12-negative">&sect;12</a>) and correction <a href="#corr-7">C7</a> were observed later, on the current build: <code>15e2794</code> with the page-file patch.</p>
+  <p class="lede">Qwen's 35B mixture-of-experts model, run locally on one RTX&nbsp;3090 under Windows 11 for the pi coding agent. It was measured on 2026-12-12 with two engines, four drafter setups, two KV-cache formats and contexts up to a million tokens, and updated on 2026-12-13, when upstream changes made the million-token setup the default. The launcher to copy is in <a href="#s04">&sect;04</a>, and every recommendation carries the measurement behind it.</p>
+  <p style="font-size:14px; max-width:74ch; margin:0 0 10px"><strong>Evidence tier.</strong> Everything here was measured on one machine: an RTX&nbsp;3090 (350&nbsp;W limit, PCIe&nbsp;4.0&nbsp;x16, driver 610.88), 32&nbsp;GB DDR4 and Windows&nbsp;11. The engines were seppia v0.6.4 (commit <code>65f7881</code> plus two local patches, CUDA 12.8; figures marked <code>932d2f6</code> were measured on 2026-12-13 at that commit, with no patches) and llama.cpp b13171 (CUDA 12.4 release). The headline speeds come from seppia's own benchmark suite, and each configuration ran once; the context-fill and parking tests are single runs too, marked <span class="chip u">n=1</span>. The owner of the PC set the questions. Claude (Opus 5.5) ran the measurements and wrote this page. Corrections are <a href="#s-corrections">listed</a>; instruments, run logs and what was never measured are in <a href="#s12">&sect;12</a>. One pi session (<a href="#s12-negative">&sect;12</a>) and correction <a href="#corr-7">C7</a> were observed later, on <code>15e2794</code> with the page-file patch.</p>
   <details style="font-size:14px; max-width:74ch; margin:0 0 6px">
     <summary style="cursor:pointer; color:var(--accent-ink); font-family:var(--mono); font-size:12px">Full provenance &mdash; dates, hours, rounds, confidence tiers</summary>
     <p style="margin:10px 0 6px"><b>Round 1, 2026-12-12, 01:26&ndash;04:13 (UTC+8).</b> seppia built from source and patched; the model and drafters downloaded and hash-checked; llama.cpp b13171 downloaded; pi set up; seppia benchmarked. A Windows Update restart at 04:13 ended the session mid-benchmark.</p>
     <p style="margin:0 0 6px"><b>Round 2, 2026-12-12, from 12:51.</b> llama.cpp b13171 benchmarked with each drafter; launcher picks 1, 2, 5 and 7 smoke-tested with text, tool calls and images; pi tested headless at each thinking level and through <code>run.bat</code>; context-fill runs to 247K (fp8, twice) and 987K (seal2); conversation switching with and without parking; temperature&nbsp;1.0 runs; drafter comparisons on copy-heavy edits.</p>
+    <p style="margin:0 0 6px"><b>Round 3, 2026-12-13.</b> seppia updated to <code>932d2f6</code>, which needs no local patch; fp8 and seal2 benchmarked again at temperatures 0 and 1.0, with the copy-heavy edit test; builds <code>65f7881</code>, <code>0e27095</code>, <code>bd95cbe</code> and <code>b370588</code> run at temperature&nbsp;1.0 to trace a slowdown; seal2 and fp8 compared with an unquantized cache using seppia's <code>validate</code>. The PC was in use during the <code>932d2f6</code> runs.</p>
     <p style="margin:0 0 6px"><b>Confidence tiers.</b> <strong>Solid</strong>, meaning several sets or several hundred requests behind one figure: the benchmark speeds in <a href="#s06">&sect;06</a> and the Windows pin effect in <a href="#s05">&sect;05</a>. <strong>Smoke-tier</strong>, meaning one run and a few requests: the context-fill runs in <a href="#s07">&sect;07</a> (three single runs that agree on a flat curve), the parking timings in <a href="#s08">&sect;08</a>, and the edit tests.</p>
-    <p style="margin:0"><b>Not measured at all</b>, and named rather than estimated: answer quality at seal2 against fp8 beyond a recall check, llama.cpp with <code>--parallel 2</code>, and seppia built with CUDA 13.4. The full list is in <a href="#s12-negative">&sect;12</a>.</p>
+    <p style="margin:0"><b>Not measured at all</b>, and named rather than estimated: task-level answer quality at seal2 against fp8 (only next-token agreement was measured), llama.cpp with <code>--parallel 2</code>, and seppia built with CUDA 13.4. The full list is in <a href="#s12-negative">&sect;12</a>.</p>
   </details>
 </header>
 
@@ -485,7 +486,7 @@
   <div class="spec"><b>Files (Unsloth UD-IQ4_XS)</b>20.52 + 11.52 GB, + 0.90 GB vision</div>
   <div class="spec"><b>Decode · seppia · DFlash2 · temp 0</b>440.5&nbsp;t/s <span class="chip m">meas</span></div>
   <div class="spec"><b>Same, llama.cpp's best</b>148.8&nbsp;t/s <span class="chip m">meas</span></div>
-  <div class="spec"><b>Engine</b>seppia v0.6.4, <code>65f7881</code> + 2 patches</div>
+  <div class="spec"><b>Engine</b>seppia v0.6.4, <code>932d2f6</code> (first pass: <code>65f7881</code> + 2 patches)</div>
 </div>
 
 <section id="s01">
@@ -498,25 +499,32 @@
 
   <div class="callout">
   <span class="tag">How to read every number on this page</span>
-  <p><strong>Three labels.</strong> <span class="chip m">measured</span> means it came off this machine on 2026-12-12, with its conditions attached. <span class="chip d">derived</span> means it was calculated from measured numbers, with the arithmetic nearby. <span class="chip">cited</span> means it came from somebody else's document, linked in <a href="#s12">&sect;12</a>. A figure resting on a single run carries <span class="chip u">n=1</span>.</p>
+  <p><strong>Three labels.</strong> <span class="chip m">measured</span> means it came off this machine on 2026-12-12 or 2026-12-13, with its conditions attached. <span class="chip d">derived</span> means it was calculated from measured numbers, with the arithmetic nearby. <span class="chip">cited</span> means it came from somebody else's document, linked in <a href="#s12">&sect;12</a>. A figure resting on a single run carries <span class="chip u">n=1</span>.</p>
   <p><strong>Conditions travel with numbers.</strong> Every speed is decode tokens per second, unless it says otherwise. Each carries its engine, drafter, KV format, context and temperature. "Temperature 0" figures come from seppia's benchmark suite, which is how seppia's own README reports speed. "Temperature 1.0" is how pi actually samples, and is the better guide to daily use.</p>
+  </div>
+
+  <div class="callout" id="s01-update">
+    <span class="tag">Updated 2026-12-13</span>
+    <p><b>The daily setup moved from fp8 at 262,144 tokens to seal2 at 1,048,576.</b> The first version of this page recommended fp8, because seal2 turned off tree verification and cost up to 31% after long prompts. seppia's <a href="https://github.com/sfumato-ai/seppia/pull/155">pull request #155</a> lifted that. On build <code>932d2f6</code>, seal2 decodes about as fast as fp8 overall, holds four times the context, and peaks about 1.4&nbsp;GB lower in video memory while reading a long prompt. Its cost is a coarser cache: its next-token choices drift about twice as far from full precision as fp8's (<a href="#s10">&sect;10</a>).</p>
+    <p>Also new: seppia builds from <code>15e2794</code> until pull request #163 decoded 10&ndash;25% slower as pi samples, which greedy benchmarks did not show (<a href="#s06-pruned">&sect;06</a>); every fix this page needed on Windows is now upstream or no longer needed (<a href="#sA">Appendix A</a>); and two claims were corrected (<a href="#corr-8">C8</a>, <a href="#corr-9">C9</a>).</p>
   </div>
 
   <div class="callout" id="s01-rec">
     <span class="tag">The recommendation</span>
-    <p><b>Use seppia, and start it with <code>run.bat</code>: fp8 KV at 262,144 tokens, the hybrid drafter (DFlash2 plus suffix copying), and 3&nbsp;GB of RAM parking when at least 17,500&nbsp;MB of RAM is free.</b> At temperature 1.0, as pi samples, it wrote 409.9&nbsp;t/s on the benchmark's short sets against llama.cpp's best of 137.8 <span class="chip m">meas</span>, about 3&times; <span class="chip d">der</span>. It rewrote code it had read at 820&ndash;859&nbsp;t/s, and kept its speed to 247K tokens deep.</p>
-    <p><b>Take 524K only when a session needs it:</b> <code>run.bat long</code> and pi's <code>qwen4-long</code> model. That needs the seal2 KV format. As pi runs it, seal2 matched fp8 on the short sets and was 7% slower on agent sessions; at temperature 0 it was up to 31% slower after a 242K-token prompt, and a full re-read at 525K takes 96&nbsp;s (<a href="#s07-verdict">&sect;07</a>).</p>
-    <p><b>In pi</b>, <code>qwen4/qwen4-35b-a3b</code> is the default model, at thinking level <code>high</code>. Pick a thinking level when a long session starts and keep it, because changing it re-reads the whole conversation. With parking, sub-agents, a second window or the chat page cost about a tenth of a second when you return to a conversation (<a href="#s08">&sect;08</a>).</p>
+    <p><b>Use seppia, and start it with <code>run.bat</code>: seal2 KV at 1,048,576 tokens, the hybrid drafter (DFlash2 plus suffix copying), and 3&nbsp;GB of RAM parking when at least 17,500&nbsp;MB of RAM is free.</b> At temperature 1.0, as pi samples, it wrote 387.5&nbsp;t/s on the benchmark's short sets against llama.cpp's best of 137.8 <span class="chip m">meas</span>, about 2.8&times; <span class="chip d">der</span>, and rewrote code it had read at 793&nbsp;t/s (build <code>932d2f6</code>).</p>
+    <p><b>Take fp8 at 262,144 tokens (<code>run.bat fp8</code>) for the cache closest to full precision.</b> In free-form explanations its next-token choices matched an unquantized cache's 96.4% of the time, seal2's 92.3% (prompts of 14K&ndash;76K tokens); copying code from the context was exact with both (<a href="#s10">&sect;10</a>). It is as fast, but its peak while reading a 242K-token prompt is about 1.4&nbsp;GB higher: beside 1.7&nbsp;GB of other programs, it left about 0.5&nbsp;GB of video memory free (<a href="#s07-verdict">&sect;07</a>).</p>
+    <p><b>In pi</b>, <code>qwen4/qwen4-35b-a3b</code> is the default model, at thinking level <code>high</code>. Pick a thinking level when a long session starts and keep it, because changing it re-reads the whole conversation. With parking, sub-agents, a second window or the chat page cost about a tenth of a second when you return to a conversation (measured with fp8; <a href="#s08">&sect;08</a>).</p>
   </div>
 
-  <h3 id="s01-learned">The six things worth knowing</h3>
+  <h3 id="s01-learned">The seven things worth knowing</h3>
   <ol>
     <li><b>seppia is about three times as fast as llama.cpp on this model.</b> At temperature 0 it decoded <span class="num">440.5</span>&nbsp;t/s against llama.cpp's best of <span class="num">148.8</span> <span class="chip m">meas</span>, and it reads prompts about twice as fast. A 1920&times;1080 image took 0.7&nbsp;s instead of 27.8&nbsp;s (<a href="#s06">&sect;06</a>). Both read about 2.74&nbsp;GB of weights and cache per token: seppia reads it 1.64&times; faster, its drafting rounds cost less, and they keep more tokens (<a href="#s06-why">why</a>).</li>
     <li><b>On Windows, seppia first ran at a third of that speed.</b> The graphics driver charges video memory against Windows' commit limit, so seppia saw no room to pin its 10.73&nbsp;GiB lookup table in RAM. A 60-line patch fixed it (<a href="#s05">&sect;05</a>).</li>
     <li><b>Speed does not fall as the context fills</b>, up to the 262K used with fp8: in two single runs at temperature 1.0, code was written at 332&ndash;443&nbsp;t/s with DFlash2 alone and 279&ndash;421 with hybrid, from 3K to 247K tokens deep, with no trend. The cost of depth is the time to re-read a conversation from scratch: 38&nbsp;s at 245K (<a href="#s07">&sect;07</a>).</li>
-    <li><b>1M tokens fit on the card, at a price.</b> The seal2 KV format makes a million tokens fit in about 3.3&nbsp;GiB, but it turns off tree verification. At temperature 0 that cost 4% on the short sets, 18% on agent sessions and 31% after a 242,523-token prompt; as pi runs it (hybrid, temperature 1.0), 0% and 7%. A full re-read of a million tokens takes 212&nbsp;s (<a href="#s10">&sect;10</a>).</li>
+    <li><b>1M tokens fit on the card, and since 2026-12-13 at little overall cost in speed.</b> The seal2 KV format makes a million tokens fit in about 3.3&nbsp;GiB. Until seppia's pull request #155 it turned off tree verification, which cost up to 31% after a 242,523-token prompt. On build <code>932d2f6</code> it decoded 418.1 / 359.9&nbsp;t/s at temperature 0 against fp8's 428.4 / 335.5, and 367.7 against 347.1 after that prompt <span class="chip m">meas</span>. What it still costs is precision and prompt reading. A full re-read of a million tokens takes 212&nbsp;s (<a href="#s10">&sect;10</a>).</li>
     <li><b>Switching conversations is the hidden cost, and RAM parking removes it.</b> seppia keeps one conversation on the card. With 3&nbsp;GB of RAM parking, going back to an 89K-token conversation took 0.14&nbsp;s instead of 12.8&nbsp;s (<a href="#s08">&sect;08</a>).</li>
     <li><b>The thinking level is part of the prompt's first line.</b> Changing it mid-session makes the engine re-read the whole conversation (<a href="#s11">&sect;11</a>).</li>
+    <li><b>Greedy benchmarks can hide a slowdown in sampled decoding.</b> seppia builds from <code>15e2794</code> until pull request #163 made every drafting round slower at temperature 1.0, as pi samples, and not at temperature 0, which benchmarks use: 309.1&nbsp;t/s on the short sets at <code>0e27095</code>, against 412.1 at <code>65f7881</code> <span class="chip m">meas</span>. It is fixed upstream (<a href="#s06-pruned">&sect;06</a>).</li>
   </ol>
 </section>
 
@@ -564,7 +572,7 @@
     <dd>seppia's <code>accept=</code> figure: how many drafted tokens the big model kept per checking pass, on average, not counting the one token it adds itself. Higher is faster. Over the whole temperature-0 benchmark, DFlash2 on fp8 KV kept <span class="num">2.87</span> per round <span class="chip d">der</span>.</dd>
 
     <dt>Tree and chain verification</dt>
-    <dd>A chain checks one line of guesses. A tree checks several alternative branches (8 positions, each guess branching into up to 4 alternatives) in the same pass, so more guesses survive. seppia uses a tree only with DFlash2, an unsealed KV cache (fp8 or bf16), the n-gram table pinned in RAM, and no sampling penalties.</dd>
+    <dd>A chain checks one line of guesses. A tree checks several alternative branches (8 positions, each guess branching into up to 4 alternatives) in the same pass, so more guesses survive. seppia uses a tree only with DFlash2, the n-gram table pinned in RAM, no sampling penalties or logit biases, and a KV cache in fp8, bf16 or, since build <code>b370588</code>, a sealed format such as seal2.</dd>
 
     <dt>Temperature</dt>
     <dd>How much randomness the model uses when picking each token. 0 is "greedy" (always the most likely token), which is how speed benchmarks are run. pi samples at 1.0, Qwen's recommended setting with thinking on, so drafts are accepted less often and real speeds are lower (<a href="#s06-t1">&sect;06</a>).</dd>
@@ -619,15 +627,15 @@
 
   <p>Four files make the set-up. <code>qwen4.bat</code> is the launcher, with a menu of seven setups. <code>run.bat</code> calls it with the recommended settings. pi's <code>models.json</code> and <code>settings.json</code> point pi at the server. The reasons behind each setting are in <a href="#s06">&sect;06</a> to <a href="#s11">&sect;11</a>.</p>
 
-  <p class="rt" id="s04-run">run.bat &mdash; <b>THE DEFAULT</b> · seppia, hybrid drafter, fp8 KV, 262,144 tokens</p>
-  <pre><span class="c">:: Daily use. "run.bat long" starts the 524,288-token seal2 setup instead.</span>
+  <p class="rt" id="s04-run">run.bat &mdash; <b>THE DEFAULT</b> · seppia, hybrid drafter, seal2 KV, 1,048,576 tokens</p>
+  <pre><span class="c">:: Daily use. "run.bat fp8" starts the 262,144-token fp8 setup instead.</span>
 <span class="c">:: Parking is added only when RAM allows: if a fixed parking size cannot be allocated, seppia refuses to start.</span>
 for /f %%M in ('powershell -NoProfile -Command "[int]((Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory/1024)"') do set "AVAIL=%%M"
 if %AVAIL% GEQ 17500 set "QWEN4_EXTRA=<span class="f">--kv-host-budget 3gb</span>"   <span class="c">:: 3 GB of RAM parking (&sect;08)</span>
-call qwen4.bat 1                                     <span class="c">:: or: call qwen4.bat 524288 2</span></pre>
-  <p>That expands to this seppia command for pick 1:</p>
+call qwen4.bat 2                                     <span class="c">:: "run.bat fp8": call qwen4.bat 1</span></pre>
+  <p>That expands to this seppia command for pick 2:</p>
   <pre>seppia.exe serve Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf --model-id qwen4-35b-a3b
-  <span class="f">--ctx 262144 --quant kv=int8</span>          <span class="c">:: fp8 KV: tree verification; 524K does not fit in 24 GB in fp8 (&sect;07)</span>
+  <span class="f">--ctx 1048576 --quant kv=seal2</span>        <span class="c">:: 2-bit KV, grown as the conversation grows; pick 1: --ctx 262144 --quant kv=int8 (fp8) (&sect;07, &sect;10)</span>
   <span class="f">--drafter hybrid --drafter-path DFlash2</span>    <span class="c">:: DFlash2 + suffix copying: 68-75% faster rewriting code, 8-11% slower on new code (&sect;06)</span>
   <span class="f">--embed-host</span>                         <span class="c">:: token-embedding table in pinned RAM (the 3090 profile's default)</span>
   <span class="f">--vision mmproj-BF16.gguf</span>            <span class="c">:: images: 0.7 s for 1920x1080 on the GPU</span>
@@ -636,12 +644,12 @@ call qwen4.bat 1                                     <span class="c">:: or: call
   --host 127.0.0.1 --port 1234
   <span class="f">--kv-host-budget 3gb</span>                 <span class="c">:: from run.bat, when RAM allows</span></pre>
   <details style="margin-top:8px"><summary style="cursor:pointer;font-size:13px;opacity:.75">Copy-paste version &mdash; the same command on one line</summary>
-<pre style="overflow-x:auto;white-space:pre;font-size:12.5px;margin-top:6px">seppia.exe serve Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf --model-id qwen4-35b-a3b --ctx 262144 --quant kv=int8 --drafter hybrid --drafter-path DFlash2 --embed-host --vision mmproj-BF16.gguf --temperature 1.0 --top-p 0.95 --top-k 20 --min-p 0.0 --api-key dummy --cors-origin off --host 127.0.0.1 --port 1234 --kv-host-budget 3gb</pre>
+<pre style="overflow-x:auto;white-space:pre;font-size:12.5px;margin-top:6px">seppia.exe serve Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf --model-id qwen4-35b-a3b --ctx 1048576 --quant kv=seal2 --drafter hybrid --drafter-path DFlash2 --embed-host --vision mmproj-BF16.gguf --temperature 1.0 --top-p 0.95 --top-k 20 --min-p 0.0 --api-key dummy --cors-origin off --host 127.0.0.1 --port 1234 --kv-host-budget 3gb</pre>
   </details>
 
   <div class="callout warn">
     <span class="tag">Check this after every start</span>
-    <p><b>After the first answer, no <code>[seppia:perf:warn]</code> line may name <code>ple_uva_fallback</code> or <code>ple_direct_io</code>.</b> Those mean the n-gram table is not pinned, and seppia runs at less than half the speed (a third on the measured build, 42&ndash;46% on the current one); it repeats the warning after every answer. Close programs until about 15&nbsp;GB of RAM is available and start again. On Windows this also needs the page-file patch in <a href="#s05">&sect;05</a>. Do not wait for <code>PLE io=ram</code> in a console window: seppia hides its load messages there (<a href="#corr-7">C7</a>).</p>
+    <p><b>After the first answer, no <code>[seppia:perf:warn]</code> line may name <code>ple_uva_fallback</code> or <code>ple_direct_io</code>.</b> Those mean the n-gram table is not pinned, and seppia runs at less than half the speed (a third at <code>65f7881</code>, 42&ndash;46% at <code>15e2794</code>); it repeats the warning after every answer. Close programs until about 15&nbsp;GB of RAM is available and start again. On Windows, seppia older than <code>0e27095</code> also needs the page-file fix in <a href="#s05">&sect;05</a>. Do not wait for <code>PLE io=ram</code> in a console window: seppia hides its load messages there (<a href="#corr-7">C7</a>).</p>
   </div>
 
   <h3 id="s04-menu">Every launcher pick, and when to take it</h3>
@@ -650,8 +658,8 @@ call qwen4.bat 1                                     <span class="c">:: or: call
   <table class="wide-table" style="min-width:900px">
     <colgroup><col style="width:4%"><col style="width:9%"><col style="width:13%"><col style="width:6%"><col style="width:10%"><col style="width:13%"><col style="width:13%"><col style="width:32%"></colgroup>
     <tr><th>#</th><th>Engine</th><th>Drafter</th><th>KV</th><th class="nw">Context</th><th>Temp 0<br><span class="hint">all / agent t/s</span></th><th>Temp 1.0<br><span class="hint">all / agent t/s</span></th><th>When to pick it</th></tr>
-    <tr class="hl"><td class="n">1</td><td>seppia</td><td>hybrid (DFlash2 + suffix)</td><td>fp8</td><td class="n nw">262,144</td><td class="n">440.3 / 361.6</td><td class="n">409.9 / 305.7</td><td><b>The default</b> (<code>run.bat</code>). Fastest; tree verification on. pi's <code>qwen4</code> entry.</td></tr>
-    <tr><td class="n">2</td><td>seppia</td><td>hybrid</td><td>seal2</td><td class="n nw">1,048,576</td><td class="n">421.9 / 300.6</td><td class="n">411.1 / 285.6 <span class="hint">at 1M</span></td><td>Sessions over 262K. <code>run.bat long</code> starts it at 524,288. Chain drafting only.</td></tr>
+    <tr><td class="n">1</td><td>seppia</td><td>hybrid (DFlash2 + suffix)</td><td>fp8</td><td class="n nw">262,144</td><td class="n">428.4 / 335.5</td><td class="n">401.1 / 285.2</td><td><code>run.bat fp8</code>; the default until 2026-12-13. A little closer to full precision in free-form text. About 0.5&nbsp;GB of video memory left while reading a 242K prompt.</td></tr>
+    <tr class="hl"><td class="n">2</td><td>seppia</td><td>hybrid</td><td>seal2</td><td class="n nw">1,048,576</td><td class="n">418.1 / 359.9</td><td class="n">387.5 / 320.1</td><td><b>The default</b> (<code>run.bat</code>) since 2026-12-13. About fp8's speed, 4&times; the context, about 2.1&nbsp;GB left at 242K. pi's <code>qwen4</code> and <code>qwen4-long</code> entries.</td></tr>
     <tr><td class="n">3</td><td>seppia</td><td>MTP + suffix</td><td>fp8</td><td class="n nw">262,144</td><td class="n">354.0 / 332.5</td><td class="n">334.0 / 298.3</td><td>If the DFlash2 drafter is missing or misbehaves.</td></tr>
     <tr><td class="n">4</td><td>seppia</td><td>none</td><td>fp8</td><td class="n nw">262,144</td><td class="n">185.8 / 180.6</td><td class="n">&mdash;</td><td>Baseline, and for ruling the drafter out.</td></tr>
     <tr><td class="n">5</td><td>llama.cpp</td><td>DFlash2 (3 per round)</td><td>q8_0</td><td class="n nw">262,144</td><td class="n">146.6 / 130.3</td><td class="n">124.0 / 94.4 <span class="hint">7 per round</span></td><td>Comparison. 24.2 of 24.6&nbsp;GB of video memory in use.</td></tr>
@@ -659,10 +667,10 @@ call qwen4.bat 1                                     <span class="c">:: or: call
     <tr><td class="n">7</td><td>llama.cpp</td><td>none</td><td>q8_0</td><td class="n nw">262,144</td><td class="n">113.0 / 108.1</td><td class="n">&mdash;</td><td>Comparison.</td></tr>
   </table>
   </div>
-  <p style="font-size:14px">"all" = the benchmark's short sets plus code (mt-bench, translation, summarisation, QA, maths, RAG, HumanEval); "agent" = its three 8-turn agent sessions. Pick 2's temperature-0 figures were measured at 524,288 context with plain DFlash2, its temperature-1.0 figures at 1,048,576. Pick 5's temperature-0 figures come from a run without the long-prompt windows. Measured 2026-12-12, one run each, vision off. <span class="chip m">measured</span></p>
+  <p style="font-size:14px">"all" = the benchmark's short sets plus code (mt-bench, translation, summarisation, QA, maths, RAG, HumanEval); "agent" = its three 8-turn agent sessions. Picks 1 and 2 were measured on 2026-12-13 at seppia <code>932d2f6</code>, while the PC was in use (other programs held 1.5&ndash;1.8&nbsp;GB of video memory); the others on 2026-12-12 at <code>65f7881</code>. Pick 5's temperature-0 figures come from a run without the long-prompt windows. One run each, vision off. <span class="chip m">measured</span></p>
 
   <details class="cmds"><summary>qwen4.bat, the whole launcher (tap to expand)</summary>
-  <p style="font-size:14px">As used on 2026-12-12. The model and engine paths are this PC's.</p>
+  <p style="font-size:14px">As used on 2026-12-13. The model and engine paths are this PC's.</p>
   <pre>@echo off
 rem ============================================================================
 rem  qwen4.bat - Qwen4-35B-A3B on RTX 3090 24GB: seppia, or llama.cpp to compare
@@ -671,28 +679,36 @@ rem  Measured 2026-12-12 with E:\AI\qwen4\bench\compare.py (seppia&#x27;s bench.
 rem  llm-serving-bench v3.3: temperature 0, text only, one request at a time).
 rem  Decode tok/s: &quot;all&quot; = short sets + code, &quot;agent&quot; = three 8-turn agent sessions.
 rem  Full notes and tables: E:\AI\qwen4\AGENTS.md. For daily use with pi, run run.bat:
-rem  pick 1 plus 3 GB of RAM parking (&quot;run.bat long&quot;: pick 2 at 524,288 tokens).
+rem  pick 2 plus 3 GB of RAM parking (&quot;run.bat fp8&quot;: pick 1). Picks 1-2 below were
+rem  measured again on 2026-12-13 at seppia 932d2f6; the others are from 2026-12-12.
 rem  - seppia must pin its 10.73 GiB PLE table in RAM. If it did not, a line
 rem    &quot;[seppia:perf:warn] ple_uva_fallback(...)&quot; follows every answer (in a
 rem    console the load log, &quot;PLE io=ram&quot;, is hidden). Without the pin:
 rem    130.7 tok/s instead of 440.5.
-rem    The pin needs ~15 GB of free RAM at start, and a seppia built with
-rem    seppia-build\win-pagefile-growth.patch (build-seppia.cmd applies it).
-rem  - [1] 440.3 all / 361.6 agent (seppia README, RTX 3090: 359.2 / 292.3).
-rem    Prefill ~7,000 tok/s; decode still 360-399 tok/s at a 242K-token prompt.
-rem    Drafter &quot;hybrid&quot; (DFlash2 + suffix copying): the same as plain dflash2
-rem    (440.5 / 368.8) on the benchmark, 824.9 against 474.8 tok/s on edits.
-rem  - [2] seal2 KV, 421.9 / 300.6 at 524K context. seal2 drafts in a chain:
-rem    4% slower than [1] on the short sets and 10-31% after long prompts (temp 0). Filled to 986,503 tokens:
-rem    codename still recalled, 248.5 tok/s writing code, 212 s to re-read.
+rem    The pin needs ~15 GB of free RAM at start, and a seppia that counts
+rem    page-file growth: upstream since 0e27095 (pull request #148).
+rem  - [2] the default since 2026-12-13: seal2 KV, 1,048,576 tokens. Since seppia
+rem    b370588 (pull request #155) seal2 drafts in a tree like fp8 and decodes as
+rem    fast: 418.1 all / 359.9 agent at temperature 0, 387.5 / 320.1 at 1.0; after
+rem    a 242K-token prompt 367.7 (but 327.1 against fp8&#x27;s 381.7 after a 4K one).
+rem    Reads prompts up to 8% slower (5,976 against 6,520 tok/s at 242K).
+rem    VRAM: 3.5 KB per token; at a 242K prompt its peak is ~1.4 GB below fp8&#x27;s.
+rem  - [1] fp8 KV (asked for as int8), 262,144 tokens: 428.4 / 335.5 at temperature
+rem    0, 401.1 / 285.2 at 1.0, 347.1 after a 242K-token prompt. 10.2 KB per token:
+rem    at a 242K prompt ~0.5 GB of VRAM was left free beside 1.7 GB of other apps.
+rem    Closer to full precision in free-form text (seppia validate, explain prompts:
+rem    mean KL against bf16 0.022 vs seal2&#x27;s 0.040, same top token 96.4% vs 92.3%);
+rem    copying code read earlier was exact in both.
+rem    Drafter &quot;hybrid&quot; (DFlash2 + suffix copying) for both: as fast as plain dflash2
+rem    on the benchmark, 68-75% faster when rewriting code it has read (bench\edit.py).
 rem  - [3] 354.0 / 332.5   [4] 185.8 / 180.6
 rem  - [5] 146.6 / 130.3 with 3 drafts (129.6 / 111.6 with 7). Tightest VRAM:
 rem    24.2 of 24.6 GB. [6] 148.8 / 133.8, but at a 242K-token prompt it
 rem    collapses to 308 tok/s prefill and 22.6 decode. [7] 113.0 / 108.1,
 rem    prefill ~3,100-3,600 tok/s.
 rem  - pi samples at temperature 1.0, where drafts are accepted less often:
-rem    [1] 409.9 / 305.7, [2] 411.1 / 285.6 (1M), [3] 334.0 / 298.3,
-rem    [5] 124.0 / 94.4 (7 drafts), [6] 137.8 / 112.1.
+rem    [1] and [2] above, [3] 334.0 / 298.3, [5] 124.0 / 94.4 (7 drafts),
+rem    [6] 137.8 / 112.1 (2026-12-12).
 rem  - Images: seppia 0.7 s for a 1920x1080 image. llama.cpp keeps the vision
 rem    projector in RAM (its layers fill the card): 27.8 s for the same image.
 rem ----------------------------------------------------------------------------
@@ -702,7 +718,7 @@ rem                    thinking effort for clients that send none. pi always sen
 rem                    its own (Shift+Tab), and seppia has no such option.
 rem          context = tokens, 1024 or more (otherwise each pick&#x27;s safe default)
 rem          1-7     = the pick, skips the menu (for scripts)
-rem          No args: menu below, auto-picks [1] after 8 seconds.
+rem          No args: menu below, auto-picks [2] after 8 seconds.
 rem          Example: qwen4.bat 131072 1
 rem  QWEN4_EXTRA (environment) is added to the end of the server command, e.g.
 rem          set &quot;QWEN4_EXTRA=--kv-host-budget 3gb&quot; (seppia RAM parking). run.bat uses it.
@@ -747,8 +763,8 @@ if not &quot;%PICK%&quot;==&quot;&quot; goto pick_%PICK%
 
 echo.
 echo  Qwen4-35B-A3B on the RTX 3090 - pick a setup:
-echo    [1] seppia     hybrid   int8 KV   262K  fastest: 440 t/s, agent 362. pi, default
-echo    [2] seppia     hybrid   seal2 KV  1M    sessions over 262K tokens. ~422 t/s
+echo    [1] seppia     hybrid   fp8 KV    262K  ~400 t/s as pi samples. Leaves little VRAM free
+echo    [2] seppia     hybrid   seal2 KV  1M    ~390 t/s as pi samples, 4x the context. Default
 echo    [3] seppia     MTP      int8 KV   262K  354 t/s. If the DFlash2 drafter misbehaves
 echo    [4] seppia     none     int8 KV   262K  186 t/s. Baseline: rules the drafter out
 echo    [5] llama.cpp  DFlash2  q8_0 KV   262K  comparison. 147 t/s (3 drafts)
@@ -756,7 +772,7 @@ echo    [6] llama.cpp  MTP      q8_0 KV   262K  comparison. 149 t/s, crawls on 2
 echo    [7] llama.cpp  none     q8_0 KV   262K  comparison. 113 t/s
 echo    llama.cpp picks: images take ~30 s, and the effort argument applies only to them.
 echo.
-choice /C 1234567 /T 8 /D 1 /M &quot;Choice&quot;
+choice /C 1234567 /T 8 /D 2 /M &quot;Choice&quot;
 rem  choice returns 0 on Ctrl+C and 9009 if choice.exe is missing: neither is a pick.
 if %ERRORLEVEL% LSS 1 (
   echo Cancelled.
@@ -866,27 +882,33 @@ if not &quot;%ERRORLEVEL%&quot;==&quot;0&quot; if not &quot;%ERRORLEVEL%&quot;==
   <pre>@echo off
 rem ============================================================================
 rem  run.bat - Qwen4-35B-A3B for daily use with pi. Calls qwen4.bat with the
-rem  settings recommended on 2026-12-12 (reasons: AGENTS.md, &quot;Daily use&quot;).
+rem  settings recommended on 2026-12-13 (reasons: AGENTS.md, &quot;Daily use&quot;).
 rem ----------------------------------------------------------------------------
-rem  run.bat        pick 1: seppia, fp8 KV, 262,144 tokens. The fastest setup.
-rem                 pi: qwen4/qwen4-35b-a3b (pi&#x27;s default model).
-rem  run.bat long   pick 2 at 524,288 tokens: seal2 KV, for sessions that
-rem                 outgrow 262K. As pi runs it: level on short prompts, 7%%
-rem                 slower in agent sessions; up to 31%% slower after a
-rem                 242K-token prompt. pi: qwen4-long/qwen4-35b-a3b.
-rem  Both add 3 GB of RAM parking (--kv-host-budget 3gb) when enough RAM is
+rem  run.bat        pick 2: seppia, seal2 KV, 1,048,576 tokens. Since seppia
+rem                 b370588 it decodes about as fast as fp8 (as pi samples:
+rem                 387.5 against 401.1 tok/s on short prompts, 320.1 against
+rem                 285.2 in agent sessions), reads prompts up to 8%% slower, and
+rem                 peaks about 1.4 GB lower in VRAM while reading a 242K prompt.
+rem                 pi: qwen4/qwen4-35b-a3b compacts at 262K; qwen4-long (524K)
+rem                 runs on the same server, with no restart.
+rem  run.bat fp8    pick 1: fp8 KV at 262,144 tokens, the default until
+rem                 2026-12-13. A little closer to full precision in free-form
+rem                 text; pi: qwen4/qwen4-35b-a3b only.
+rem  run.bat long   the same as run.bat (kept from when it meant pick 2).
+rem  Each adds 3 GB of RAM parking (--kv-host-budget 3gb) when enough RAM is
 rem  free: a second conversation (a sub-agent, another pi window, the chat page)
 rem  is put aside in RAM instead of thrown away, so returning to it starts in
 rem  about 0.1 s instead of re-reading it (13 s at 89K tokens, 43 s at 258K).
 rem ============================================================================
 setlocal
-set &quot;PICK=1&quot;
+set &quot;PICK=2&quot;
 set &quot;CTX=&quot;
-if /i &quot;%~1&quot;==&quot;long&quot; (
+if /i &quot;%~1&quot;==&quot;fp8&quot; (
+  set &quot;PICK=1&quot;
+) else if /i &quot;%~1&quot;==&quot;long&quot; (
   set &quot;PICK=2&quot;
-  set &quot;CTX=524288&quot;
 ) else if not &quot;%~1&quot;==&quot;&quot; (
-  echo Usage: run.bat [long]
+  echo Usage: run.bat [fp8]
   echo For any other setup, run qwen4.bat.
   exit /b 1
 )
@@ -917,7 +939,7 @@ call &quot;%~dp0qwen4.bat&quot; %CTX% %PICK%</pre>
   </details>
 
   <h3 id="s04-pi">pi set-up</h3>
-  <p>pi 1.9.1 reads custom servers from <code>%USERPROFILE%\.pi\agent\models.json</code>. The entry below is the one used here. A second provider, <code>qwen4-long</code>, is identical except for its display names and <code>"contextWindow": 524288</code>, for use with <code>run.bat long</code>.</p>
+  <p>pi 1.9.1 reads custom servers from <code>%USERPROFILE%\.pi\agent\models.json</code>. The entry below is the one used here. A second provider, <code>qwen4-long</code>, is identical except for its display names and <code>"contextWindow": 524288</code>. Both work with <code>run.bat</code>'s 1,048,576-token server; against <code>run.bat fp8</code> (262,144), <code>qwen4-long</code>'s longer prompts are refused.</p>
   <pre>"qwen4": {
   "baseUrl": "http://127.0.0.1:1234/v1", "api": "openai-completions", "apiKey": "dummy",
   "compat": { "supportsDeveloperRole": false, <span class="f">"supportsReasoningEffort": true</span> },
@@ -934,7 +956,7 @@ call &quot;%~dp0qwen4.bat&quot; %CTX% %PICK%</pre>
   <pre>"defaultProvider": "qwen4",
 "defaultModel": "qwen4-35b-a3b",
 "modelThinkingLevels": { "qwen4/qwen4-35b-a3b": "high", "qwen4-long/qwen4-35b-a3b": "high" }</pre>
-  <p>Tested on 2026-12-12 with pi in headless mode. Against pick 1 as it then was (DFlash2 alone), every thinking level answered, tool calls read files correctly, an image was described correctly, and a follow-up reused the cache (<code>reuse=extend</code>). Then through <code>run.bat</code> with plain <code>pi</code> and the defaults above: two sessions in two folders read a file each, and going back to the first one restored it from parking (<code>reuse=parked reused=6280</code>, first token in 0.08&nbsp;s) <span class="chip m">meas</span>.</p>
+  <p>Tested on 2026-12-12 with pi in headless mode. Against pick 1 as it then was (DFlash2 alone), every thinking level answered, tool calls read files correctly, an image was described correctly, and a follow-up reused the cache (<code>reuse=extend</code>). Then through <code>run.bat</code> (then pick 1, fp8) with plain <code>pi</code> and the defaults above: two sessions in two folders read a file each, and going back to the first one restored it from parking (<code>reuse=parked reused=6280</code>, first token in 0.08&nbsp;s) <span class="chip m">meas</span>.</p>
 </section>
 
 
@@ -957,7 +979,7 @@ call &quot;%~dp0qwen4.bat&quot; %CTX% %PICK%</pre>
 
   <h3 id="s05-fix">The fix</h3>
   <p>A small local patch to seppia's <code>src/core/os/mem.cpp</code> adds each page file's room to grow, capped by the free space on its drive, to the free-commit figure. It reads the limits with <code>NtQuerySystemInformation</code> (class 144). With it the pin succeeds, the page file grows to about 24&nbsp;GB while seppia runs, and Windows shrinks it again later, though not at once: it was still 9.7&nbsp;GiB a few minutes after the server stopped, against 4.75&nbsp;GiB at boot. If the query fails, or the page file has a fixed size, the patch adds nothing and seppia behaves as before.</p>
-  <p><b>Without the patch</b>, the alternative is a fixed page file of at least about 35&nbsp;GB (40,960&nbsp;MB initial is a safe choice), set in System Properties with admin rights and a reboot. A second local patch moves one <code>constexpr</code> line that Visual Studio 2022 rejects, so seppia at commit <code>65f7881</code> compiles on Windows at all. Since then, upstream seppia builds with Visual Studio without that fix (from commit <code>15e2794</code>), and the page-file patch has been offered upstream as <a href="https://github.com/sfumato-ai/seppia/pull/148">pull request #148</a>.</p>
+  <p><b>Without the patch</b>, the alternative is a fixed page file of at least about 35&nbsp;GB (40,960&nbsp;MB initial is a safe choice), set in System Properties with admin rights and a reboot. A second local patch moves one <code>constexpr</code> line that Visual Studio 2022 rejects, so seppia at commit <code>65f7881</code> compiles on Windows at all. Since then, upstream seppia builds with Visual Studio without that fix (from commit <code>15e2794</code>), and upstream merged the page-file patch as <a href="https://github.com/sfumato-ai/seppia/pull/148">pull request #148</a> on 2026-12-12 (commit <code>0e27095</code>), so from that commit on seppia pins the table without a patch. Builds from <code>cc175af</code> until <code>74ee747</code> needed a separate Visual Studio fix (<a href="#sA">Appendix A</a>).</p>
   <p><b>RAM still has to be free.</b> The pin needs about 14.7&nbsp;GiB available when seppia starts. Here 17&ndash;26&nbsp;GB was available before a start, and about 11.5&ndash;13.5&nbsp;GB while running (about 10.4&nbsp;GB with 3&nbsp;GB of parking) <span class="chip m">meas</span>.</p>
 </section>
 
@@ -1036,7 +1058,7 @@ call &quot;%~dp0qwen4.bat&quot; %CTX% %PICK%</pre>
     <tr><td><b>Total</b></td><td class="n"><b>2,741</b></td><td class="n"><b>2,736</b></td></tr>
   </table>
   </div>
-  <p style="font-size:14px">Sizes come from the GGUF file's tensor list <span class="chip d">der</span>. When it loads, seppia repacks the quantized dense matrices into tiles for its 8-bit tensor-core kernels (<code>src/models/qwen4/load.cpp:884</code>): 6 bits per weight for Q5_K and 7 for Q6_K, against 5.5 and 6.6 in the file, while Q8_0 stays at 8.5. It also stores the router in 16 bits instead of 32 and converts the 16-bit n-gram projections and indexer to 8 bits, and below about 2,048 tokens of context it skips the indexer's query projection. The llama.cpp column assumes every stored matrix is read in full, with its q8_0 KV cache. The recurrent state is also written back every token (66&nbsp;MB, not counted), and the n-gram table's 16 rows per token (1.2&nbsp;KB) cross PCIe from RAM. The seppia column is the measured build, <code>65f7881</code>. The current build (<code>15e2794</code>) searches the output layer through a pruned index: it reads at least about 138&nbsp;MB of it instead of 445, plus the rows that survive its filter, an amount that was not measured. That lifts the one-token-at-a-time limit to at most about 385&nbsp;t/s; that build was not measured without a drafter. Source lines in this section are cited at <code>15e2794</code>; the code they point to is the same at <code>65f7881</code>.</p>
+  <p style="font-size:14px">Sizes come from the GGUF file's tensor list <span class="chip d">der</span>. When it loads, seppia repacks the quantized dense matrices into tiles for its 8-bit tensor-core kernels (<code>src/models/qwen4/load.cpp:884</code>): 6 bits per weight for Q5_K and 7 for Q6_K, against 5.5 and 6.6 in the file, while Q8_0 stays at 8.5. It also stores the router in 16 bits instead of 32 and converts the 16-bit n-gram projections and indexer to 8 bits, and below about 2,048 tokens of context it skips the indexer's query projection. The llama.cpp column assumes every stored matrix is read in full, with its q8_0 KV cache. The recurrent state is also written back every token (66&nbsp;MB, not counted), and the n-gram table's 16 rows per token (1.2&nbsp;KB) cross PCIe from RAM. The seppia column is the measured build, <code>65f7881</code>. From <code>15e2794</code> on (including 932d2f6), seppia searches the output layer through a pruned index: it reads at least about 138&nbsp;MB of it instead of 445, plus the rows that survive its filter, an amount that was not measured. That lifts the one-token-at-a-time limit to at most about 385&nbsp;t/s; that build was not measured without a drafter. Source lines in this section are cited at <code>15e2794</code>; the code they point to is the same at <code>65f7881</code>.</p>
 
   <figure>
     <svg viewBox="0 0 640 158" role="img" aria-label="Bar chart of memory read speed during a single-token step, no drafter, temperature 0. seppia 508 gigabytes per second, 54 percent of the rated 936. llama.cpp 308 gigabytes per second, 33 percent. Both read about 2.74 gigabytes per token: seppia in 5.40 milliseconds, llama.cpp in 8.87. Measured 2026-12-12.">
@@ -1153,7 +1175,7 @@ call &quot;%~dp0qwen4.bat&quot; %CTX% %PICK%</pre>
   <ul>
     <li><b>A faster step, 1.64&times;.</b> seppia's forward pass is written for this model (<code>src/models/qwen4/</code>) and replayed as one CUDA graph (<code>decode_graph=ON</code> in every perf line). Its dense matrices are pre-packed for its 8-bit tensor-core kernels, and the GPU fetches each step's 16 n-gram rows straight from pinned RAM (<code>src/models/qwen4/kernels.cu:1685</code>). llama.cpp builds the model from its general-purpose operators; it can also replay CUDA graphs, and whether it did here was not checked. It keeps the n-gram table in RAM, because the table cannot fit on the card beside the other weights (<a href="#sB">Appendix B</a>), so the CPU looks up each token's rows and copies them to the GPU. llama.cpp was not profiled here, so which of these differences, or others, account for its extra 3.5&nbsp;ms per token is not known.</li>
     <li><b>A cheaper round, 1.32&times;</b> (1.04&ndash;1.11&times; against llama.cpp's shorter rounds). Checking 8 positions costs more than one step: different positions pick different experts, so more expert weights are read, and the drafter runs too. seppia's 8-position round cost 1.69 steps. llama.cpp's cost 2.23 steps for 8 positions, 1.77 for 4 and 1.87 for 3. seppia's expert kernels first reduce a round's 64 expert picks to a list of distinct experts, then read each one once for all the positions that chose it (<code>src/kernels/moe/up.cu:244</code>, <code>down.cu:458</code>); whether llama.cpp's kernels also read each chosen expert once was not checked. seppia holds DFlash2 in 8- and 4-bit form (306&nbsp;MB) and reads 0.27&ndash;0.61&nbsp;GB of drafter and output-layer weights per round: 0.3&ndash;0.7&nbsp;ms at full bandwidth, 3&ndash;7% of the round <span class="chip d">der</span>.</li>
-    <li><b>More tokens per round, 1.57&times;</b> against DFlash2 at 7 drafts, for two reasons. seppia lays out its 8 positions (the last token and 7 guesses) as a tree, expanding the likeliest guesses first; each guess can branch into up to 4 alternatives for the next token (<code>src/models/qwen4/spec.cpp:484</code>, <code>tree_spec.h:8</code>), so a wrong first guess can be saved by a second one. llama.cpp checks a single chain. And seppia feeds DFlash2 the input it was trained on (<a href="#s09-llama">&sect;09</a>). In chain mode, which seppia falls back to with seal2 KV, it still kept 3.47 tokens per round against llama.cpp's 2.56: 1.36&times; without the tree, in line with the pull request's "a quarter slower" (&sect;09). The tree adds about 1.16&times;. Both figures are rough: the chain run is a single run with seal2 KV, which also stores the cache more coarsely, and the two engines quantize the drafter differently <span class="chip d">der</span> <span class="chip u">n=1</span>. Against the 3-draft and MTP setups (1.75&times; and 1.63&times;), most of the gap is that llama.cpp proposes only 3 or 2 tokens per round.</li>
+    <li><b>More tokens per round, 1.57&times;</b> against DFlash2 at 7 drafts, for two reasons. seppia lays out its 8 positions (the last token and 7 guesses) as a tree, expanding the likeliest guesses first; each guess can branch into up to 4 alternatives for the next token (<code>src/models/qwen4/spec.cpp:484</code>, <code>tree_spec.h:8</code>), so a wrong first guess can be saved by a second one. llama.cpp checks a single chain. And seppia feeds DFlash2 the input it was trained on (<a href="#s09-llama">&sect;09</a>). In chain mode, which seppia used with seal2 KV until <code>b370588</code>, it still kept 3.47 tokens per round against llama.cpp's 2.56: 1.36&times; without the tree, in line with the pull request's "a quarter slower" (&sect;09). The tree adds about 1.16&times;. Both figures are rough: the chain run is a single run with seal2 KV, which also stores the cache more coarsely, and the two engines quantize the drafter differently <span class="chip d">der</span> <span class="chip u">n=1</span>. Against the 3-draft and MTP setups (1.75&times; and 1.63&times;), most of the gap is that llama.cpp proposes only 3 or 2 tokens per round.</li>
   </ul>
 
   <p><b>How much of the bandwidth a drafting round uses.</b> Each 9.14&nbsp;ms round reads the dense weights and state once (2.2&nbsp;GB), the drafter (0.27&ndash;0.61&nbsp;GB) and the experts its 8 positions chose. That is 8 to 64 distinct experts per layer, 0.55&ndash;4.36&nbsp;GB. A round therefore reads 3.0&ndash;7.2&nbsp;GB, 35&ndash;84% of the rated 936&nbsp;GB/s. If the positions chose experts independently, 57 distinct experts per layer, it reads 6.4&ndash;6.7&nbsp;GB: 75&ndash;79% <span class="chip d">der</span>. The logs do not record the real overlap, so the range is as close as this page can get.</p>
@@ -1172,17 +1194,19 @@ call &quot;%~dp0qwen4.bat&quot; %CTX% %PICK%</pre>
     <tr><td>llama.cpp, no drafter</td><td class="n">3,138 / 108.5</td><td class="n">3,608 / 106.5</td><td class="n">3,053 / 94.2</td><td class="n">0.35&nbsp;s</td></tr>
   </table>
   </div>
-  <p><b>llama.cpp's MTP collapses on long prompts.</b> It read the 242,523-token prompt at 308&nbsp;t/s, 13 minutes before the first token, and then wrote at 22.6, with 24,298 of 24,576&nbsp;MiB of video memory in use. seppia's prompt-reading speed fell by only 12% between 4K and 224K, and with DFlash2 on fp8 its writing speed did not fall at all; with MTP or no drafter it fell about 8%, and with seal2 18% <span class="chip m">meas</span>.</p>
+  <p><b>llama.cpp's MTP collapses on long prompts.</b> It read the 242,523-token prompt at 308&nbsp;t/s, 13 minutes before the first token, and then wrote at 22.6, with 24,298 of 24,576&nbsp;MiB of video memory in use. seppia's prompt-reading speed fell by only 12% between 4K and 224K, and with DFlash2 on fp8 its writing speed did not fall at all; with MTP or no drafter it fell about 8%, and with seal2, which then drafted in a chain, 18% <span class="chip m">meas</span>. All at <code>65f7881</code>; seal2 on 932d2f6 is in <a href="#s07-verdict">&sect;07</a>.</p>
 
   <h3 id="s06-t1">At temperature 1.0, as pi runs it</h3>
-  <p>Benchmarks run greedy (temperature 0), because that makes the drafter's guesses easiest to accept. pi samples at 1.0 at every thinking level except <code>off</code>. The short sets were run again at 1.0:</p>
+  <p>Benchmarks run greedy (temperature 0), because that makes the drafter's guesses easiest to accept. pi samples at 1.0 at every thinking level except <code>off</code>. The short sets were run again at 1.0, on build <code>65f7881</code> unless a row names another:</p>
   <div class="tablebox">
   <table>
     <tr><th>Setup</th><th>Temperature 0<br><span class="hint">all / agent t/s</span></th><th>Temperature 1.0<br><span class="hint">all / agent t/s</span></th></tr>
     <tr><td>seppia, DFlash2 alone, fp8</td><td class="n">440.5 / 368.8</td><td class="n"><b>419.9</b> / <b>305.2</b></td></tr>
     <tr><td>seppia, hybrid (DFlash2 + suffix), fp8 (pick 1)</td><td class="n">440.3 / 361.6</td><td class="n"><b>409.9</b> / <b>305.7</b></td></tr>
     <tr><td>seppia, DFlash2 alone, seal2 <span class="hint">524K / 1M</span></td><td class="n">421.9 / 300.6</td><td class="n"><b>406.2</b> / <b>293.4</b></td></tr>
-    <tr><td>seppia, hybrid, seal2, 1M (pick 2)</td><td class="n">&mdash;</td><td class="n"><b>411.1</b> / <b>285.6</b></td></tr>
+    <tr><td>seppia, hybrid, seal2, 1M <span class="hint">chain drafting</span></td><td class="n">&mdash;</td><td class="n"><b>411.1</b> / <b>285.6</b></td></tr>
+    <tr><td>seppia, hybrid, fp8 (pick 1) <span class="hint">build 932d2f6, PC in use</span></td><td class="n">428.4 / 335.5</td><td class="n"><b>401.1</b> / <b>285.2</b></td></tr>
+    <tr><td>seppia, hybrid, seal2, 1M (pick 2) <span class="hint">build 932d2f6, tree, PC in use</span></td><td class="n">418.1 / 359.9</td><td class="n"><b>387.5</b> / <b>320.1</b></td></tr>
     <tr><td>seppia, MTP + suffix, fp8 (pick 3)</td><td class="n">354.0 / 332.5</td><td class="n"><b>334.0</b> / <b>298.3</b></td></tr>
     <tr><td>llama.cpp, DFlash2, 7 drafts <span class="hint">pick 5 uses 3: 146.6 / 130.3 at temp 0</span></td><td class="n">129.6 / 111.6</td><td class="n"><b>124.0</b> / <b>94.4</b></td></tr>
     <tr><td>seppia, DFlash2 incoai (long-context fine-tune), fp8</td><td class="n">&mdash;</td><td class="n"><b>417.0</b> / <b>310.9</b></td></tr>
@@ -1190,7 +1214,18 @@ call &quot;%~dp0qwen4.bat&quot; %CTX% %PICK%</pre>
     <tr><td>llama.cpp, MTP (pick 6)</td><td class="n">148.8 / 133.8</td><td class="n"><b>137.8</b> / <b>112.1</b></td></tr>
   </table>
   </div>
-  <p><b>The gap holds at temperature 1.0: seppia 3.0&times; llama.cpp's best on the short sets, and 2.7&times; on agent sessions</b> (419.9 against 137.8, and 305.2 against 112.1, DFlash2 alone against llama.cpp with MTP) <span class="chip d">der</span>. The fp8 and llama.cpp setups slowed by 4&ndash;7% on the short sets and 10&ndash;17% on agent sessions, because sampled tokens are harder to guess. seal2 slowed less (4% and 2%), but its two runs used different contexts (524K and 1M). Pick 2 itself (hybrid, seal2, 1M) matched pick 1 on the short sets and was 7% behind on agent sessions (411.1 / 285.6 against 409.9 / 305.7). Its larger cost shows up after long prompts (<a href="#s07-verdict">&sect;07</a>). Measured 2026-12-12, one run each <span class="chip m">meas</span>.</p>
+  <p><b>The gap holds at temperature 1.0: seppia 3.0&times; llama.cpp's best on the short sets, and 2.7&times; on agent sessions</b> (419.9 against 137.8, and 305.2 against 112.1, DFlash2 alone against llama.cpp with MTP) <span class="chip d">der</span>. The fp8 and llama.cpp setups slowed by 4&ndash;7% on the short sets and 10&ndash;17% on agent sessions, because sampled tokens are harder to guess. seal2 slowed less (4% and 2%), but its two runs used different contexts (524K and 1M). Pick 2 (hybrid, seal2, 1M) then drafted in a chain: it matched pick 1 on the short sets and was 7% behind on agent sessions (411.1 / 285.6 against 409.9 / 305.7). On build <code>932d2f6</code>, drafting in a tree, it was 3% behind on the short sets and 12% ahead on agent sessions (387.5 / 320.1 against 401.1 / 285.2) <span class="chip d">der</span>. One run each <span class="chip m">meas</span>.</p>
+
+  <p id="s06-pruned"><b>Builds from <code>15e2794</code> until pull request #163 were slower at temperature 1.0, and greedy benchmarks did not show it.</b> seppia's pull request #146 (in <code>15e2794</code>) re-enabled a pruned output layer, which reads at least about a third of the full one, plus the rows that survive its filter. With sampling, every 8-position drafting round then took a slower top-k path: about 3&nbsp;ms more per round at <code>0e27095</code> and 1.2&nbsp;ms at <code>b370588</code>, while the tokens kept per round did not change. Greedy decoding never takes that path, so the benchmark suite's default showed nothing. The real pi session in <a href="#s12-negative">&sect;12</a> ran on such a build. Another user reported it upstream as <a href="https://github.com/sfumato-ai/seppia/issues/152">issue #152</a>, and <a href="https://github.com/sfumato-ai/seppia/pull/163">pull request #163</a> (<code>da9d5bc</code>) fixed it. Short sets, hybrid drafter, fp8, temperature 1.0, one run each:</p>
+  <div class="tablebox">
+  <table>
+    <tr><th>Build</th><th>As built<br><span class="hint">all t/s, ms per round</span></th><th>Pruned layer off<br><span class="hint"><code>SEPPIA_PRUNED_UNEMBED=0</code></span></th></tr>
+    <tr><td><code>65f7881</code> <span class="hint">this page's first pass</span></td><td class="n">412.1 &middot; 9.59</td><td class="n">&mdash;</td></tr>
+    <tr><td><code>0e27095</code> <span class="hint">the code of 15e2794 plus the page-file fix</span></td><td class="n"><b>309.1</b> &middot; 12.66</td><td class="n">416.1 &middot; 9.54</td></tr>
+    <tr><td><code>b370588</code></td><td class="n"><b>370.0</b> &middot; 10.85</td><td class="n">416.6 &middot; 9.65</td></tr>
+    <tr><td><code>932d2f6</code> <span class="hint">fixed; PC in use</span></td><td class="n">401.1 &middot; 9.95</td><td class="n">394.3 &middot; 10.04</td></tr>
+  </table>
+  </div>
 
   <h3 id="s06-drafters">Drafters compared</h3>
   <p><strong>On the benchmark, DFlash2 with or without suffix copying beat MTP, and nothing beat DFlash2 by more than run-to-run noise.</strong> At temperature 0, DFlash2 alone made 440.5 / 368.8&nbsp;t/s (all / agent), hybrid 440.3 / 361.6, and MTP 354.0 / 332.5 <span class="chip m">meas</span>. Hybrid's suffix copying helped on HumanEval code (769.7 against 697.2) and was level or up to 7% behind elsewhere (translation: 457.3 against 489.4). incoai's long-context fine-tune of the DFlash2 drafter made 417.0 / 310.9 at temperature 1.0, against 419.9 / 305.2 for RadixArk's original. On these short prompts that is no difference.</p>
@@ -1221,7 +1256,7 @@ call &quot;%~dp0qwen4.bat&quot; %CTX% %PICK%</pre>
   <h2>Speed as the context fills: 262K against 1M</h2>
   </div>
 
-  <p><strong>Decode speed does not fall as the conversation grows, as long as the KV cache is fp8.</strong> In two fp8 runs at 262,144 tokens and temperature 1.0, code was written at 332&ndash;443&nbsp;t/s with DFlash2 alone and 279&ndash;421 with hybrid, anywhere from 2,691 to 246,749 tokens deep, with no trend. With seal2, speed held to about 260K and then eased off, to <span class="num">248.5</span>&nbsp;t/s at 986,503 tokens <span class="chip m">meas</span>. The model's sparse attention attends to at most 2,048 tokens per step, however long the context; only a small index of the whole context (about 320 bytes per token) is scanned to choose them. That is why depth costs so little.</p>
+  <p><strong>Decode speed does not fall as the conversation grows, as long as the KV cache is fp8.</strong> (These runs are from <code>65f7881</code>, when seal2 still drafted in a chain; a seal2 fill on 932d2f6 was not run.) In two fp8 runs at 262,144 tokens and temperature 1.0, code was written at 332&ndash;443&nbsp;t/s with DFlash2 alone and 279&ndash;421 with hybrid, anywhere from 2,691 to 246,749 tokens deep, with no trend. With seal2, speed held to about 260K and then eased off, to <span class="num">248.5</span>&nbsp;t/s at 986,503 tokens <span class="chip m">meas</span>. The model's sparse attention attends to at most 2,048 tokens per step, however long the context; only a small index of the whole context (about 320 bytes per token) is scanned to choose them. That is why depth costs so little.</p>
 
   <h3 id="s07-how">How it was measured</h3>
   <p>One script (<code>bench\depth.py</code>) filled a single conversation with real Python source files from the standard library, step by step, the way an agent reads files into its context. A codename was planted at the very start. At each checkpoint it sent the requests pi would send, through the same server settings as the launcher (vision loaded, temperature 1.0):</p>
@@ -1417,8 +1452,8 @@ call &quot;%~dp0qwen4.bat&quot; %CTX% %PICK%</pre>
 
   <div class="callout" id="s07-verdict">
     <span class="tag">Verdict: the context size for pi</span>
-    <p><b>Use 262,144 tokens with fp8 for daily work, and 524,288 with seal2 only for sessions that need it.</b> seal2 cannot use tree verification. In the cleanest comparison, the benchmark's long windows at temperature 0, it decoded <span class="num">10</span>%, <span class="num">12</span>% and <span class="num">31</span>% slower than fp8 after the benchmark's 4K, 32K and 224K windows (prompts of 2,055, 29,380 and 242,523 tokens; the last is one run each), and 18% slower in its agent sessions <span class="chip d">der</span> (<a href="#s06-long">&sect;06</a>). As pi runs it (hybrid, temperature 1.0) it was level on the short sets and 7% slower in agent sessions. In the context-fill runs above, with DFlash2 alone in both, it thought 16&ndash;30% slower at matching depths; its code-writing difference was smaller than the runs' noise. Past 262K its prompt reading slows too, and every full re-read costs more: <span class="num">43</span>&nbsp;s at 258K, <span class="num">96</span>&nbsp;s at 525K, <span class="num">212</span>&nbsp;s at 987K <span class="chip m">meas</span>.</p>
-    <p>fp8 cannot reach 524K on this card. Its cache takes about 10&nbsp;KB per token, and 22,408 of the card's 24,576&nbsp;MiB were in use at 245K tokens, so 524K would need about 25,200&nbsp;MiB <span class="chip d">der</span>. Something near 400K might fit; it was not tried. pi compacts a session (summarises it and starts again from the summary) before it reaches the window, so 262K bounds a session's working memory, not its length.</p>
+    <p><b>Use 1,048,576 tokens with seal2 for daily work (since 2026-12-13); fp8 at 262,144 remains the choice for the cache closest to full precision.</b> Until seppia's pull request #155, seal2 could not use tree verification, and it decoded <span class="num">10</span>%, <span class="num">12</span>% and <span class="num">31</span>% slower than fp8 after the benchmark's 4K, 32K and 224K windows (prompts of 2,055, 29,380 and 242,523 tokens), and 18% slower in its agent sessions <span class="chip d">der</span> (<a href="#s06-long">&sect;06</a>). That is why the first version of this page chose fp8. On build <code>932d2f6</code>, after the same windows, seal2 decoded <span class="num">327.1</span>, <span class="num">361.1</span> and <span class="num">367.7</span>&nbsp;t/s against fp8's 381.7, 354.3 and 347.1 (temperature 0, one run each) <span class="chip m">meas</span>: 14% slower after a short prompt, as on <code>b370588</code> (13%), and 2% and 6% faster after the long ones. Prompt reading is 2&ndash;3% slower with seal2 at 4K and 32K and 8% slower at 242K (5,976 against 6,520&nbsp;t/s), and full re-reads take longer: <span class="num">43</span>&nbsp;s at 258K (fp8: 37.6&nbsp;s at 245K), <span class="num">96</span>&nbsp;s at 525K, <span class="num">212</span>&nbsp;s at 987K <span class="chip m">meas</span>.</p>
+    <p><b>fp8 cannot go past 262K with room left for a browser.</b> seppia grows the cache as the conversation grows, so the context setting is only a ceiling. In the context-fill runs, video memory grew by about 10.2&nbsp;KB per token with fp8 and 3.5&nbsp;KB with seal2, drafter included (the logs reserve 10.6 and 3.4&nbsp;KB) <span class="chip d">der</span>. While reading the 242,523-token prompt (vision off), seppia itself peaked at 22,382&nbsp;MiB with fp8 and 21,024 with seal2. With the desktop and a browser holding 1,719&nbsp;MiB in the fp8 run and 1,460 in the seal2 run, that left about 0.5 and 2.1&nbsp;GB of the card's 24,576&nbsp;MiB free, and less at fp8's full 262K <span class="chip m">meas</span>. The first version of this page guessed that fp8 at about 400K might fit (<a href="#corr-8">C8</a>). pi compacts a session (summarises it and starts again from the summary) before it reaches the window, so the window bounds a session's working memory, not its length.</p>
   </div>
 </section>
 
@@ -1446,7 +1481,7 @@ call &quot;%~dp0qwen4.bat&quot; %CTX% %PICK%</pre>
   <ul>
     <li><b>RAM parking:</b> each return started in 0.09&ndash;0.14&nbsp;s instead of 3.5&ndash;13&nbsp;s. On a single conversation it cost nothing measurable: 438.7 / 363.8&nbsp;t/s on the benchmark against 440.5 / 368.8 without it <span class="chip m">meas</span>. A 262K-token conversation parks in about 2.9&nbsp;GB (10.6&nbsp;KB per token plus 76&nbsp;MB, from the sizes of the parked files <span class="chip d">der</span>), so 3&nbsp;GB holds one full-size pi session, or a main session and its sub-agents up to about 290K tokens together. Past that, parking evicts the least recently used conversation, which may be the main one. It costs 3&nbsp;GB of RAM for as long as the server runs: about 10.4&nbsp;GB stayed free instead of 13.5. If seppia cannot get the RAM, it refuses to start, so <code>run.bat</code> asks for parking only when at least 17,500&nbsp;MB is available.</li>
     <li><b>SSD parking</b> (<code>--kv-disk</code>): returns took 0.30&ndash;0.75&nbsp;s, but seppia wrote each conversation's whole cache to disk (about 1&nbsp;GB for the 89K one) during <em>every</em> answer, starting at its first token. Decoding slowed to <span class="num">48&ndash;49</span>&nbsp;t/s on the 89K conversation and about 120 on the 25K one: a sixth to a ninth, and under a third, of the speed without parking, from the first request on. Not usable for agent work in seppia v0.6.4.</li>
-    <li><b>seppia's automatic parking</b> is on by default, but on this PC it switched itself off (<code>tier_host_disabled</code> in the log). Its automatic size fills seppia's pin limit, half the RAM (<code>src/tier/make.cpp</code> <span class="chip d">der</span>), but Windows pinned at most 47.4% of RAM here <span class="chip m">meas</span>, so the pin fails. Reported upstream as <a href="https://github.com/sfumato-ai/seppia/issues/149">issue #149</a>.</li>
+    <li><b>seppia's automatic parking</b> is on by default, but up to <code>0e27095</code> it switched itself off on this PC (<code>tier_host_disabled</code> in the log). Its automatic size filled seppia's pin limit, half the RAM (<code>src/tier/make.cpp</code> <span class="chip d">der</span>), but Windows pinned at most 47.4% of RAM here <span class="chip m">meas</span>, so the pin failed. Reported upstream as <a href="https://github.com/sfumato-ai/seppia/issues/149">issue #149</a> and fixed by <a href="https://github.com/sfumato-ai/seppia/pull/150">pull request #150</a> (<code>bd95cbe</code>): automatic mode now steps down until a size pins: on 932d2f6 here, 3,390&ndash;3,487&nbsp;MiB with the vision projector loaded, as the launcher runs it, and 3,728&nbsp;MiB without. run.bat still sets a fixed 3&nbsp;GB. The parking times on this page were measured with fp8; seal2 parking was not timed, and a parked seal2 conversation should take about a third of the RAM.</li>
   </ul>
 
   <h3 id="s08-parallel">llama.cpp's <code>--parallel</code>, compared</h3>
@@ -1493,12 +1528,26 @@ call &quot;%~dp0qwen4.bat&quot; %CTX% %PICK%</pre>
     <tr><th>Format (<code>--quant kv=</code>)</th><th>Bytes per token</th><th>262,144 tokens</th><th>1,048,576 tokens</th><th>Tree verification</th></tr>
     <tr><td><b>fp8</b> (asked for as <code>int8</code>)</td><td class="n">10,240</td><td class="n">2.5 GiB</td><td class="n">10 GiB: does not fit</td><td>yes</td></tr>
     <tr><td>bf16</td><td class="n">20,480</td><td class="n">5 GiB</td><td class="n">20 GiB: does not fit</td><td>yes</td></tr>
-    <tr><td><b>seal2</b></td><td class="n">~3,088</td><td class="n">0.76 GiB</td><td class="n">3.0 GiB</td><td>no: chain only</td></tr>
+    <tr><td><b>seal2</b></td><td class="n">~3,088</td><td class="n">0.76 GiB</td><td class="n">3.0 GiB</td><td>yes, since <code>b370588</code> (chain only before)</td></tr>
   </table>
   </div>
   <p style="font-size:14px">Bytes per token from seppia's own formulas for this model, plus about 320 bytes per token for the attention indexer <span class="chip d">der</span>. The server logs agree: 2,640&nbsp;MiB for fp8 at 262,144 and 1,700&nbsp;MiB for seal2 at 524,288 <span class="chip m">meas</span>. seppia also offers seal3, seal4 and others; they were not measured here.</p>
 
-  <p><b>What seal2 costs.</b> seppia turns off tree verification and the wide suffix check with seal2: its sealed format cannot compact a tree's accepted branch (<code>gqa_compact_kv: sealed KV not supported</code>), and its rollback covers at most 8 tokens. Over the whole temperature-0 benchmark, DFlash2 kept <span class="num">2.87</span> drafted tokens per round on fp8 and <span class="num">2.28</span> on seal2 <span class="chip d">der</span>. In tokens per second, at temperature 0, it was 4% slower on the short sets, 18% on agent sessions, and 10%, 12% and 31% slower after 2,055, 29,380 and 242,523-token prompts (<a href="#s07-verdict">&sect;07</a>).</p>
+  <p><b>What seal2 cost until 2026-12-12.</b> seppia turned off tree verification and the wide suffix check with seal2: its sealed format could not compact a tree's accepted branch (<code>gqa_compact_kv: sealed KV not supported</code>), and its rollback covered at most 8 tokens. Over the whole temperature-0 benchmark, DFlash2 kept <span class="num">2.87</span> drafted tokens per round on fp8 and <span class="num">2.28</span> on seal2 <span class="chip d">der</span>. In tokens per second, at temperature 0, it was 4% slower on the short sets, 18% on agent sessions, and 10%, 12% and 31% slower after 2,055, 29,380 and 242,523-token prompts (<a href="#s07-verdict">&sect;07</a>).</p>
+  <p><b>What it costs now.</b> seppia's <a href="https://github.com/sfumato-ai/seppia/pull/155">pull request #155</a> (commit <code>b370588</code>) gave seal2 tree verification and the wide suffix check for this model. On <code>932d2f6</code> both formats keep about the same tokens per round (3.89&ndash;3.96 at temperature 1.0), and their speeds are close overall (<a href="#s07-verdict">&sect;07</a>). Two costs remain: prompt reading is up to 8% slower, and the cache is coarser.</p>
+  <p>To measure the second, seppia's own <code>validate</code> recorded the model's full next-token distribution for 64 greedy steps after each of ten long prompts, then repeated them with another KV format and compared. The prompts were Python standard-library source with one of two questions: rewrite a function from the start of the context exactly (copying, as an agent's edits do; the 64 steps cover about its first 6&ndash;10 lines), or explain a function in two sentences (free text). bf16, the unquantized cache, was the reference up to the 76K prompt; for the four prompts at 116K and 181K, seal2 was compared against fp8 instead (bf16 was not tried there). Each cell counts how many of 65 positions (the first answer token plus 64 greedy steps) got the same top token from both caches <span class="chip m">meas</span>:</p>
+  <div class="tablebox">
+  <table>
+    <tr><th>Prompts</th><th>fp8 against bf16</th><th>seal2 against bf16</th><th>seal2 against fp8</th></tr>
+    <tr><td>Rewrite, 14K / 47K / 76K tokens</td><td class="n">65 / 65 / 65</td><td class="n">65 / 65 / 65</td><td class="n">&mdash;</td></tr>
+    <tr><td>Explain, 14K / 47K / 76K tokens</td><td class="n">64 / 64 / 60</td><td class="n">61 / 61 / 58</td><td class="n">&mdash;</td></tr>
+    <tr><td>Explain only: same top token, mean KL divergence</td><td class="n">96.4%, 0.022</td><td class="n">92.3%, 0.040</td><td class="n">&mdash;</td></tr>
+    <tr><td>All six: same top token, mean KL divergence</td><td class="n">98.2%, 0.011</td><td class="n">96.2%, 0.020</td><td class="n">&mdash;</td></tr>
+    <tr><td>Rewrite, 116K / 181K tokens</td><td class="n">&mdash;</td><td class="n">&mdash;</td><td class="n">65 / 65</td></tr>
+    <tr><td>Explain, 116K / 181K tokens</td><td class="n">&mdash;</td><td class="n">&mdash;</td><td class="n">63 / 55</td></tr>
+  </table>
+  </div>
+  <p style="font-size:14px">Copying was exact with both formats at every length tested: the same top token at all 65 positions, mean KL divergence below 0.0001 per prompt. In free text seal2 drifts about twice as far from full precision as fp8 on average (15 against 7 changed top tokens), though not on every prompt: at 76K their KL was about equal. Read it as drift, not damage: the two caches part where several next words are nearly tied, and fp8 itself misses <code>validate</code>'s default limit (mean KL 0.01) on prompts this long. Whether answers get worse was not measured (<a href="#s12-negative">&sect;12</a>). Build <code>932d2f6</code>, <code>bench\quality.ps1</code>.</p>
   <p><b>What it buys.</b> A full 1M-token context on a 24&nbsp;GB card, with the planted codename recalled correctly at every depth tested, up to <span class="num">986,503</span> tokens <span class="chip m">meas</span>.</p>
 </section>
 
@@ -1530,6 +1579,8 @@ call &quot;%~dp0qwen4.bat&quot; %CTX% %PICK%</pre>
     <li id="corr-5"><b>2026-12-12 · "One image token per 40&times;40 pixels".</b> The set-up notes said so. The vision file's own metadata says 16-pixel patches merged 2&times;2, so one token covers 32&times;32 pixels, and llama.cpp's 2,060 tokens for a 1920&times;1080 image agrees. <a href="#s11">&sect;11</a></li>
     <li id="corr-6"><b>2026-12-12 · "Parking does not fit beside the n-gram table".</b> The set-up notes concluded this from <code>tier_host_disabled</code> in the log. That message only means seppia's <i>automatic</i> size could not be pinned: it fills seppia's pin limit of half the RAM, and Windows pinned at most 47.4% of RAM here. A fixed 3&nbsp;GB allocated and worked. <a href="#s08">&sect;08</a></li>
     <li id="corr-7"><b>2026-12-12 · "The log must show <code>PLE io=ram</code>".</b> This page and the launcher said to check for that line after every start. It, or the failure line, appeared in every log file here, but a real pi session started from <code>run.bat</code> in a console window showed neither: while seppia loads, its loading display turns off the echo of its log lines (<code>src/cli/hud.cpp:553</code>). That display runs only when the output is a console and <code>--no-banner</code> is not given (<code>src/cli/serve.cpp:145</code>); the benchmark passed <code>--no-banner</code>. The reliable check is the warning seppia repeats after every answer when the pin failed: 107 times in 107 answers in the unpinned run <span class="chip m">meas</span>. <a href="#s05">&sect;05</a></li>
+    <li id="corr-8"><b>2026-12-12 · "Something near 400K might fit in fp8".</b> The verdict in &sect;07 guessed this from the 22,408&nbsp;MiB in use after an answer at 245K tokens, with almost nothing else on the card. seppia's own peak while reading a 242,523-token prompt is about the same, 22,382&nbsp;MiB; what the guess left out is the room the desktop and a browser need. With them holding 1,719&nbsp;MiB, fp8 peaked at 24,101 of 24,576&nbsp;MiB, about 0.5&nbsp;GB free at 242K and less at 262K <span class="chip m">meas</span>. <a href="#s07-verdict">&sect;07</a></li>
+    <li id="corr-9"><b>2026-12-12 · The slow rounds of a real pi session were left unexplained, with the wrong suspects.</b> &sect;12 named the card's power limit and the hybrid drafter's wide suffix rounds. The cause was the build: from <code>15e2794</code>, seppia took a slower path for every sampled drafting round. On the same code, the short sets ran at 12.66&nbsp;ms per round, against 9.54 with that path turned off, close to the session's 12.8&ndash;13.3 <span class="chip m">meas</span>. This page's temperature-1.0 figures came from <code>65f7881</code>, before the change, so they stand; the build it then called current was 25% slower as pi samples. <a href="#s06-pruned">&sect;06</a></li>
   </ol>
 
   <div class="retraction">
@@ -1553,7 +1604,7 @@ call &quot;%~dp0qwen4.bat&quot; %CTX% %PICK%</pre>
     <li><b>[P]</b> Model architecture, context, sampling advice and thinking levels &mdash; <a href="https://huggingface.co/Qwen/Qwen4-35B-A3B">Qwen/Qwen4-35B-A3B</a> model card and <code>config.json</code>; the chat template inside the GGUF.</li>
     <li><b>[P]</b> The GGUF files &mdash; <a href="https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF">unsloth/Qwen4-35B-A3B-GGUF</a>, <code>UD-IQ4_XS/</code> (two shards), <code>mmproj-BF16.gguf</code>, and <code>MTP/dflash-Qwen4-35B-A3B-Q8_0.gguf</code> for llama.cpp. Sizes and SHA-256 were checked after download.</li>
     <li><b>[P]</b> The DFlash2 drafter &mdash; <a href="https://huggingface.co/RadixArk/Qwen4-35B-A3B-Dflash2">RadixArk/Qwen4-35B-A3B-Dflash2</a>; its long-context fine-tune <a href="https://huggingface.co/incoai/Qwen4-35B-A3B-DFlash2">incoai/Qwen4-35B-A3B-DFlash2</a>; the method, <a href="https://inco.ai/blog/dflash2/">Inco AI's DFlash&nbsp;2 post</a> (2026-08).</li>
-    <li><b>[P]</b> seppia &mdash; <a href="https://github.com/sfumato-ai/seppia">sfumato-ai/seppia</a> at <code>65f7881</code> (2026-12-11): README speed tables, <code>--help</code>, and the source for parking (<code>src/tier/make.cpp</code>), memory checks (<code>src/core/os/mem.cpp</code>) and request limits (<code>src/serve/openai.cpp</code>).</li>
+    <li><b>[P]</b> seppia &mdash; <a href="https://github.com/sfumato-ai/seppia">sfumato-ai/seppia</a> at <code>65f7881</code> (2026-12-11): README speed tables, <code>--help</code>, and the source for parking (<code>src/tier/make.cpp</code>), memory checks (<code>src/core/os/mem.cpp</code>) and request limits (<code>src/serve/openai.cpp</code>). Figures marked <code>932d2f6</code> use that commit (2026-12-13); the changes behind them are pull requests <a href="https://github.com/sfumato-ai/seppia/pull/155">#155</a> (seal2 tree verification), <a href="https://github.com/sfumato-ai/seppia/pull/146">#146</a> (the pruned output layer) and <a href="https://github.com/sfumato-ai/seppia/pull/163">#163</a> (its fix for sampled rounds), and <a href="https://github.com/sfumato-ai/seppia/issues/152">issue #152</a>.</li>
     <li><b>[P]</b> SealKV, the seal2 format &mdash; the paper, arXiv <a href="https://arxiv.org/abs/2612.02036">2612.02036</a>. seppia's README gives 1.95&nbsp;GiB for a 1M-token seal2 cache. seppia's own formulas give 3.0&nbsp;GiB for the KV alone and about 3.3&nbsp;GiB with the attention indexer, which matches the 1,700&nbsp;MiB logged at 524,288 tokens, so the README figure looks low <b>[A]</b>.</li>
     <li><b>[P]</b> llama.cpp b13171 &mdash; <a href="https://github.com/ggml-org/llama.cpp/releases/tag/b13171">release</a> (Windows CUDA 12.4 build) and <code>llama-server --help</code>.</li>
     <li><b>[S]</b> llama.cpp feeds DFlash2 the wrong hidden state &mdash; open pull requests <a href="https://github.com/ggml-org/llama.cpp/pull/33879">#33879</a> and <a href="https://github.com/ggml-org/llama.cpp/pull/33695">#33695</a>. Consistent with the low acceptance measured here, but not tested with either change.</li>
@@ -1562,23 +1613,26 @@ call &quot;%~dp0qwen4.bat&quot; %CTX% %PICK%</pre>
   </ul>
 
   <h3 id="s12-runs">This page's own runs</h3>
-  <p>All on 2026-12-12, on the machine described in the header. The four scripts below are in the set-up's <code>bench</code> folder; each of their runs saved its JSON result and the server's full log. The launcher smoke tests kept server logs only.</p>
+  <p>On 2026-12-12, and on 2026-12-13 for figures marked <code>932d2f6</code>, on the machine described in the header. The five scripts below are in the set-up's <code>bench</code> folder; each of their runs saved its JSON result and the server's full log. The launcher smoke tests kept server logs only.</p>
   <ul style="font-size:14px">
     <li><b>compare.py</b> &mdash; seppia's <code>bench.py</code> (llm-serving-bench v3.3) against each setup, started fresh on its own port: short sets, three 8-turn agent sessions, and long windows of 4K, 32K and 224K tokens. 4&ndash;10 minutes per setup. It records the lowest free RAM and the peak video memory during the run. A seppia run without the pinned table is saved under a separate name. Settings match seppia's README: temperature 0, vision off, int8 (fp8) KV at 262K.</li>
     <li><b>depth.py</b> &mdash; one conversation filled with Python standard-library source to about 245K (fp8, twice: DFlash2 alone and hybrid) and 987K (seal2) tokens, with code, recall and thinking requests at each step. Speeds come from seppia's own per-request log line.</li>
     <li><b>switch.py</b> &mdash; two conversations, 89K and 25K tokens, in five alternating turns (A1 B1 A2 B2 A3), with no parking, RAM parking and SSD parking.</li>
     <li><b>edit.py</b> &mdash; six functions from the standard library rewritten with type hints after the source was read, once with the server's sampling and once with pi's <code>off</code> sampling, per drafter.</li>
+    <li><b>quality.ps1</b> &mdash; seppia's own <code>validate</code>: it records the full next-token distribution for 64 greedy steps after each of ten prompts with a reference KV format (bf16 for the six of 14K&ndash;76K tokens, fp8 for the four of 116K&ndash;181K), then compares another format against each recording (KL divergence, same top token). Vision off; each format ran once per prompt set (<a href="#s10">&sect;10</a>).</li>
     <li><b>Smoke tests</b> &mdash; picks 1, 2, 5 and 7 answered a text question, made a tool call and described a 320&times;200 test image (picks 1 and 2 before they moved to the hybrid drafter); picks 3, 4 and 6 have no saved smoke test. pi was run headless at each thinking level, with tools and with an image, and through <code>run.bat</code> with two sessions.</li>
   </ul>
 
   <h3 id="s12-negative">What was not measured</h3>
   <ul>
-    <li><b>Answer quality at seal2 against fp8.</b> Only the planted codename was checked, and it was recalled right at every depth. SealKV's paper calls 2-bit "state-of-the-art", not lossless. A real task suite at both formats would settle it.</li>
+    <li><b>Task-level answer quality at seal2 against fp8.</b> The planted codename was recalled right at every depth, and next-token agreement was measured (<a href="#s10">&sect;10</a>), but drift in near-tied word choices does not say whether answers get worse. SealKV's paper calls 2-bit "state-of-the-art", not lossless. A real task suite at both formats would settle it.</li>
     <li><b>llama.cpp with <code>--parallel 2</code></b>, and llama.cpp with the DFlash2 input fix from the open pull requests.</li>
-    <li><b>fp8 contexts between 262K and 524K.</b> By arithmetic, about 400K might fit in video memory (2,168&nbsp;MiB was still free at 245K). Not tried.</li>
+    <li><b>fp8 contexts between 262K and 524K.</b> Not tried: at 242K, beside 1.7&nbsp;GB of other programs, fp8 already left only about 0.5&nbsp;GB of video memory free while reading the prompt (<a href="#corr-8">C8</a>).</li>
     <li><b>seppia built with CUDA 13.4 or newer</b>, which turns on its L2 cache hints. It needs a newer toolkit, and maybe a newer driver.</li>
     <li><b>seppia's other KV formats</b> (seal3, seal4 and others), and llama.cpp's drafter lengths beyond 2, 3 and 7.</li>
-    <li><b>Long agent sessions in pi itself.</b> The context-fill script imitates pi's requests; a real multi-hour session with compaction was not timed. One real session was seen, on the current build (<code>15e2794</code> with the page-file patch, run.bat's settings): four answers of 154 to 48,617 tokens, at contexts from 11K to 130K, decoded at 179&ndash;296&nbsp;t/s. Its rounds took 12.8&ndash;13.3&nbsp;ms in the three long answers (13.6 in the short one), against 9.5&ndash;10.4 in the benchmark and context-fill runs with the same drafter and temperature. The card sat at its 350&nbsp;W limit with the core at 1,800&ndash;1,815&nbsp;MHz, but the benchmark ran clock-limited too: it read 1,755&nbsp;MHz as the 9.5&nbsp;ms run ended, so the clock alone does not explain it. On <code>15e2794</code>, DFlash2 rounds at temperature 0 were not slower (9.05 against 9.14&nbsp;ms). Hybrid's wide suffix rounds, which check 16&ndash;128 positions, are another candidate <span class="chip m">meas</span>. Which of these explains the slower rounds was not measured.</li>
+    <li><b>Long agent sessions in pi itself.</b> The context-fill script imitates pi's requests; a real multi-hour session with compaction was not timed. One real session was seen, on <code>15e2794</code> with the page-file patch and run.bat's settings of the time (fp8, hybrid): four answers of 154 to 48,617 tokens, at contexts from 11K to 130K, decoded at 179&ndash;296&nbsp;t/s, with rounds of 12.8&ndash;13.3&nbsp;ms against 9.5&ndash;10.4 in the benchmark. That build's sampled rounds were slow (<a href="#corr-9">C9</a>); a real session on <code>932d2f6</code> has not been timed.</li>
+    <li><b>seal2 on the current build, beyond the benchmark.</b> How long switching back to a parked seal2 conversation takes and how much RAM it needs (about a third of fp8's by arithmetic), and a context-fill run to 1M with tree drafting.</li>
+    <li><b>A clean comparison of builds <code>b370588</code> and <code>932d2f6</code>.</b> Rounds on <code>932d2f6</code> were about 4% slower, but it was measured while the PC was in use; a back-to-back run was stopped when free RAM ran low.</li>
     <li><b>Where llama.cpp's step time goes.</b> By the file's tensor sizes it reads the same 2.74&nbsp;GB per token as seppia, but takes 8.87&nbsp;ms against 5.40; it was not profiled, so <a href="#s06-why">&sect;06</a> names seppia's techniques without dividing the gap among them.</li>
     <li><b>How many distinct experts a drafting round reads.</b> It sets a round's share of the memory bandwidth, anywhere from 35% to 84% here; no log records it.</li>
   </ul>
@@ -1586,16 +1640,15 @@ call &quot;%~dp0qwen4.bat&quot; %CTX% %PICK%</pre>
 
 <section id="sA">
 <div class="chapbar"><p class="fno">A</p><h2>Appendix A &middot; Building seppia on Windows</h2></div>
-<p><strong>seppia at <code>65f7881</code> builds on Windows with Visual Studio 2022 and CUDA 12.8 after one one-line fix, and runs at full speed after a second patch.</strong> The build uses CMake preset <code>sm86</code> for the RTX&nbsp;3090 and takes about 7 minutes from scratch.</p>
+<p><strong>seppia at <code>932d2f6</code> builds on Windows with Visual Studio 2022 and CUDA 12.8 as it is, and runs at full speed without patches.</strong> The build uses CMake preset <code>sm86</code> for the RTX&nbsp;3090 and takes about 7 minutes from scratch. Three local patches were needed along the way; each is now upstream or no longer needed:</p>
 <ul>
-  <li><b><code>msvc-mix-cu.patch</code></b> moves one <code>constexpr</code> line in <code>src/kernels/dense/mix.cu</code>, which MSVC rejects as written.</li>
-  <li><b><code>win-pagefile-growth.patch</code></b> counts the page file's room to grow as available commit, so seppia pins its n-gram table (<a href="#s05">&sect;05</a>).</li>
+  <li><b><code>win-pagefile-growth.patch</code></b> counts the page file's room to grow as available commit, so seppia pins its n-gram table (<a href="#s05">&sect;05</a>). Merged upstream as <a href="https://github.com/sfumato-ai/seppia/pull/148">pull request #148</a>, commit <code>0e27095</code>.</li>
+  <li><b><code>msvc-mix-cu.patch</code></b> moved one <code>constexpr</code> line in <code>src/kernels/dense/mix.cu</code>, which MSVC rejected at <code>65f7881</code>. Not needed from <code>15e2794</code> on.</li>
+  <li><b><code>msvc-s8tc-gated-mix.patch</code></b>: from <code>cc175af</code> (pull request #154) until the fix, seppia did not compile with Visual Studio; it was built here with this patch up to <code>b370588</code>. MSVC stopped in <code>src/kernels/dense/s8tc.cu</code> with error C3495, because a lambda inside another lambda captured a <code>constexpr</code> of the outer one; upstream's Windows CI then built with CUDA off, so it missed this. The patch picks the kernel through a function pointer and changes no GPU code: compiled on Linux with CUDA 12.9, the machine code of all 653 kernels in the file was identical. Merged upstream as <a href="https://github.com/sfumato-ai/seppia/pull/158">pull request #158</a>, commit <code>74ee747</code>. Upstream's lint now checks for the pattern (#163), and since #164 its CI also builds with MSVC 2022 and CUDA 12.8.</li>
 </ul>
-<p><code>build-seppia.cmd</code> applies the patches and builds; with <code>pull</code> it first takes them out, pulls and puts them back. If a patch no longer applies after an update, it still builds, but ends with a loud warning and exit code 2 instead of <code>BUILD OK</code>, so a slow binary is never built silently.</p>
+<p><code>build-seppia.cmd</code> applies any patches in its folder and builds; with <code>pull</code> it first takes them out, pulls and puts them back. If a patch no longer applies after an update, it still builds, but ends with a loud warning and exit code 2 instead of <code>BUILD OK</code>, so a slow binary is never built silently.</p>
 <pre><span class="c">:: after vcvars64.bat (Visual Studio 2022), with CUDA_PATH set to the CUDA 12.8 toolkit</span>
 cd seppia
-git apply ..\qwen4\seppia-build\msvc-mix-cu.patch
-git apply ..\qwen4\seppia-build\win-pagefile-growth.patch
 cmake --preset sm86 -DSEPPIA_BUILD_TESTS=OFF
 cmake --build --preset sm86 --target seppia -j 8
 build\sm86\seppia.exe --version</pre>
@@ -1615,7 +1668,7 @@ build\sm86\seppia.exe --version</pre>
 <p>With <code>-ot</code> set, llama.cpp's automatic fitting gives up (the log prints <code>failed to fit params ... abort</code>) and puts every layer on the GPU: 23,400&ndash;24,200 of the card's 24,576&nbsp;MiB in use after loading, desktop included, with peaks up to 24,300. That is expected, and it is what makes it fit. Pick 5 is the tightest, so close GPU-heavy programs before starting it.</p>
 </section>
 
-<footer>Field guide · updated <b>2026-12-12 (first pass &mdash; set-up, engines, drafters, context, parking)</b>. Measured on one RTX&nbsp;3090 under Windows 11: seppia v0.6.4 at <code>65f7881</code> with two local patches, against llama.cpp b13171, on Unsloth's UD-IQ4_XS files. Sections <a href="#s04">&sect;04</a> to <a href="#s11">&sect;11</a> come from runs of seppia's benchmark suite and four purpose-written scripts (context fill, conversation switching, copy-heavy edits, launcher tests). Prose by Claude (Opus 5.5) from those runs, the engines' source and the model's files; questions and the go-ahead from the PC's owner. &middot; Measured base: one RTX&nbsp;3090, 2026-12-12.</footer>
+<footer>Field guide · updated <b>2026-12-13 (second pass &mdash; seal2 at 1M becomes the default, a sampled-speed slowdown traced, KV precision measured)</b>; first pass 2026-12-12. Measured on one RTX&nbsp;3090 under Windows 11: seppia v0.6.4 at <code>65f7881</code> with two local patches and at <code>932d2f6</code> with none (plus <code>0e27095</code>, <code>bd95cbe</code> and <code>b370588</code> to trace the slowdown in &sect;06, and <code>b370588</code> for one comparison in &sect;07), against llama.cpp b13171, on Unsloth's UD-IQ4_XS files. Sections <a href="#s04">&sect;04</a> to <a href="#s11">&sect;11</a> come from runs of seppia's benchmark suite and purpose-written scripts (context fill, conversation switching, copy-heavy edits, KV precision, launcher tests). Prose by Claude (Opus 5.5) from those runs, the engines' source and the model's files; questions and the go-ahead from the PC's owner. &middot; Measured base: one RTX&nbsp;3090, 2026-12-12 and 2026-12-13.</footer>
 
 
 </div>
