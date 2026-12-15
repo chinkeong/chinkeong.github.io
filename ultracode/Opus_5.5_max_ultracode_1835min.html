@@ -1424,13 +1424,15 @@ const Env = {
       if (m.y > world.sandBase + 4 || m.y < -12) { m.y = -6; m.x = rng() * W; }
     }
   },
+  // A particle that has sunk into the sand starts again at the top: it fades out before that and in again after it.
+  moteFade(y) { const u = world.unit; return clamp((world.sandBase + 4 - y) / (30 * u), 0, 1) * clamp((y + 6) / (14 * u), 0, 1); },
   drawMotes(c, layer) {
     const M = this.motes, spr = this.dot, u = world.unit;
     for (let i = 0; i < M.length; i++) {
       const m = M[i];
       if (m.layer !== layer) continue;
       const s = m.s * u;
-      c.globalAlpha = m.a * (0.75 + 0.25 * Math.sin(world.t * 1.3 + m.ph));
+      c.globalAlpha = m.a * (0.75 + 0.25 * Math.sin(world.t * 1.3 + m.ph)) * this.moteFade(m.y);
       c.drawImage(spr, m.x - s, m.y - s, s * 2, s * 2);
     }
     c.globalAlpha = 1;
@@ -1524,7 +1526,7 @@ const Env = {
         if (th < 1) continue;
         c.globalAlpha = Math.min(1, k * (L ? 0.75 : 1) * smoothstep(0, 0.45, (f0 + f1) / 2 + 0.06));
         const ox = ((t * (L ? 6.5 : 9) * u * dirX + r * 57) % tw + tw) % tw - tw;
-        const sy = ((t * 7 + r * 31) % 140 + 140) % 140;
+        const per = pats ? 200 : 140, sy = ((t * 7 + r * 31) % per + per) % per;   // the pattern repeats every 200 px (a tile copy has to stay inside the tile)
         if (pats) {                      // the strip [sy, sy+60] of the periodic tile mapped onto this row
           const M = this.caustM, ky = (th + 0.5) / 60;
           M.a = tw / 200; M.b = 0; M.c = 0; M.d = ky; M.e = ox; M.f = y0 - sy * ky;
@@ -1621,7 +1623,7 @@ const Env = {
       const m = M[i];
       if (!m.glow || m.layer === 2) continue;
       const tw = 0.5 + 0.5 * Math.sin(t * (0.9 + (i % 5) * 0.23) + m.ph * 3);
-      drawGlow(c, spr, m.x, m.y, (m.layer ? 5 : 3.2) * u, n * tw * tw * (m.layer ? 0.55 : 0.35));
+      drawGlow(c, spr, m.x, m.y, (m.layer ? 5 : 3.2) * u, n * tw * tw * (m.layer ? 0.55 : 0.35) * this.moteFade(m.y));
     }
     c.globalCompositeOperation = 'source-over';
   },
@@ -4236,7 +4238,7 @@ class DrEel {
     const T = DRT.eel;
     this.e = T.restOut * 0.7; this.state = EEL_IDLE; this.timer = 2 + R() * 4;
     this.t = R() * 100; this.br = R() * TAU; this.swp = R() * TAU; this.seed = R() * 100;
-    this.sway = 0; this.aim = 0; this.aimT = 0; this.wave = 0; this.wph = 0; this.jaw = 0.1; this.gill = 0; this.nod = 0;
+    this.sway = 0; this.swK = 1; this.aim = 0; this.aimT = 0; this.wave = 0; this.wph = 0; this.jaw = 0.1; this.gill = 0; this.nod = 0;
     this.senseT = R() * 0.25; this.prey = null; this.miss = null; this.bite = 0; this.snap = 0;
     this.tx = 0; this.ty = 0; this.cx = 0; this.cy = 0; this.cw = 0; this.solE = 0; this.solA = 0;
     this.hx = 0; this.hy = 0; this.ha = 0; this.tipX = 0; this.tipY = 0; this.eyeX = 0; this.eyeY = 0; this.eyeE = 0;
@@ -4399,7 +4401,9 @@ class DrEel {
     this.gill = 0.5 - 0.5 * Math.cos(this.br + 2.3);
     // ── idle sway of the head, a slow nod, an undulation while sliding in/out ──
     this.swp += dt * (this.state === EEL_CURIOUS ? 0.8 : 0.45);
-    const amp = T.sway * (this.state === EEL_HIDE ? 0.15 : this.state === EEL_STRIKE ? 0.08 : this.state === EEL_WATCH ? 0.35 : this.state === EEL_CURIOUS ? 1.25 : 1) * (1 + 0.3 * night);
+    const swT = this.state === EEL_HIDE ? 0.15 : this.state === EEL_STRIKE ? 0.08 : this.state === EEL_WATCH ? 0.35 : this.state === EEL_CURIOUS ? 1.25 : 1;
+    this.swK = approach(this.swK, swT, this.state === EEL_STRIKE ? 9 : 3, dt);       // (eased: a change of mood must not jerk the head)
+    const amp = T.sway * this.swK * (1 + 0.3 * night);
     this.sway = amp * (0.6 * Math.sin(this.swp) + 0.4 * noise1(this.t * 0.33 + this.seed));
     this.nod = (0.06 * Math.sin(this.t * 1.05 + this.seed) + 0.03 * Math.sin(this.br)) * (this.state === EEL_STRIKE ? 0.2 : 1);
     this.wave = approach(this.wave, clamp(Math.abs(target - this.e) / 45, 0, 1) * (rate > 2 ? 1 : 0.55), 5, dt);
@@ -7879,7 +7883,7 @@ defineModule({
 //   · 'kelp' things (KelpStalk): px, py (Float32Array stipe chain, holdfast → tip), z, front, hidden,
 //     w0 (stipe width), blades[] { x, y (gas-bladder centre), dx, dy (root direction), len, wid (half-width
 //     / len), droop (how far the middle of the blade hangs below its root line, fraction of len, ≥ 0) },
-//     refreshed whenever the stalk is painted (every frame; a soft framing stalk every few frames).
+//     refreshed whenever the stalk is painted (every frame).
 //   · 'seagrass' things: GrassBand { z, hidden, list[] of clumps { x, hidden, half, hgt, lane } },
 //     AlgaeTuft { x, z, hidden, h }.
 //  This file reads nothing private of other modules: only world / world.layout, and (defensively, falling
@@ -7890,7 +7894,7 @@ defineModule({
 //  that size (few ops, none big), the stipe and the bladder runs are split the same way, thin highlights
 //  are hairlines, light-catching edges are filled bands rather than strokes of curves, and the static art
 //  (holdfasts, algae tufts, seahorse bodies, grass shadows) is pre-rendered; the soft framing stalks are
-//  small buffers re-painted only every few frames.
+//  painted small, into CPU buffers.
 // ─────────────────────────────────────────────────────────────────────────────
 
 
@@ -8150,11 +8154,10 @@ function floraKelpBase(it) {
 
 // ── One giant-kelp stalk: stipe chain + blades with gas bladders + holdfast ───
 class KelpStalk {
-  constructor(item, idx, pal, turn) {
+  constructor(item, idx, pal) {
     this.item = item;
     this.idx = idx;
     this.front = !!item.front;           // foreground framing stalk → drawn after everything, soft focus
-    this.turn = turn;                    // framing stalks take turns repainting their soft-focus buffers
     this.z = item.z;
     this.seed = item.seed === undefined ? 0.5 : item.seed;
     this.pal = flJitterPal(KELP_PAL[pal % KELP_PAL.length], this.seed);
@@ -8166,8 +8169,8 @@ class KelpStalk {
     this.nx = new Float32Array(n + 1); this.ny = new Float32Array(n + 1);
     this.ang = new Float32Array(n); this.cur = new Float32Array(n + 1);
     this.blades = []; this.buf = null; this.hold = null; this.K = 10; this.out = 1; this.F = null; this.oM = 0; this.oT = 0;
-    this.fc = null; this.fx = null; this.sbx = 0; this.sby = 0; this.sbw = 1; this.sbh = 1; this.softOK = false;
-    this.softAge = turn * 0.037; this.tipRef = 0;      // soft buffer: sim seconds since it was painted, tip x then
+    this.cut = null; this.cutLim = 0;                  // where paint() starts a new batch of blades, and the size limit that was decided for
+    this.fc = null; this.fx = null; this.sbx = 0; this.sby = 0; this.sbw = 1; this.sbh = 1;   // soft buffer + the box it covers
     this.holdW = 1; this.holdD = 0;                    // size + resolution the holdfast sprite was painted at
     this.build();
     this.paintHold();
@@ -8233,6 +8236,7 @@ class KelpStalk {
     // tone group 0 grows on the far side of the stipe (drawn behind it, darker), group 1 on the near side
     for (let i = 0; i < B.length; i++) { const b = B[i]; b.grp = b.apical || FL_JIT[(b.ri + 7) & 63] > -0.1 ? 1 : 0; if (b.len > mxl) mxl = b.len; }
     this.maxBlade = mxl;
+    this.cutLim = 0;
     this.buf = new Float32Array(Math.max(1, B.length) * this.st);
     this.tw = new Float32Array(Math.max(1, B.length) * (K + 1));
     this.box = new Float32Array(Math.max(1, B.length) * 4);          // screen bounds of each blade (last paint)
@@ -8347,16 +8351,17 @@ class KelpStalk {
   }
   // Soft focus for the foreground stalks: one small buffer covering everything the stalk can reach. The
   // stalk is painted into it at the blur resolution and upscaled over the scene with high-quality
-  // (bicubic) smoothing — a smooth defocus with no stair-stepping, for one buffer draw per frame.
+  // (bicubic) smoothing — a smooth defocus with no stair-stepping, for one buffer draw per frame. A CPU canvas:
+  // at this scale the plant is full of edges thinner than a pixel, which a GPU draws with a handful of samples
+  // per pixel — they flickered as they moved.
   buildSoft(T) {
     const W = world.W, H = world.H, reach = this.len * 0.45 + this.maxBlade * 1.2 + 24 * world.unit;
     const x0 = clamp(this.x0 - reach, 0, W), x1 = clamp(this.x0 + reach, 0, W);
     const y0 = clamp(this.y0 - this.len - reach * 0.7, 0, H), y1 = H;
     this.sbx = x0; this.sby = y0; this.sbw = Math.max(1, x1 - x0); this.sbh = Math.max(1, y1 - y0);
     const r = clamp(T.frontBlur, 0.06, 0.5);
-    if (!this.fc) { this.fc = makeCanvas(1, 1); this.fx = this.fc.getContext('2d'); }
+    if (!this.fc) { this.fc = makeCanvas(1, 1, true); this.fx = this.fc.getContext('2d'); }
     this.fc.width = Math.max(1, Math.ceil(this.sbw * r)); this.fc.height = Math.max(1, Math.ceil(this.sbh * r));
-    this.softOK = false;
   }
   // Start in equilibrium with the current (no visible settling at load).
   settle() {
@@ -8384,7 +8389,6 @@ class KelpStalk {
   }
   step(dt) {
     if (dt <= 0) return;
-    this.softAge += dt;
     const T = FLT.kelp, n = this.n, t = world.t, A = this.ang, C = this.cur, X = this.px, Y = this.py;
     const amp = T.swayAmp * (this.front ? 0.7 : 1), lag = Math.max(0.05, T.swayLag);
     const own = 0.06 * noise1(t * 0.11 + this.ph);                     // each stalk drifts a little on its own
@@ -8712,12 +8716,17 @@ class KelpStalk {
   // of a side are drawn in batches — bodies, rims, shades: three fills a batch — as large as FL_BATCH allows:
   // no path op ever spans the whole plant (a whole-plant path costs Chrome's GPU process a full-size coverage
   // mask, which is what made kelp expensive at high resolutions), and there are few ops (each has a fixed cost).
-  // At high resolution the batches shrink by themselves, down to a single blade. A soft framing stalk is
-  // painted the same way into its small buffer (dev = the buffer's scale): bodies only, out of focus.
+  // At high resolution the batches shrink by themselves, down to a single blade. Which blades share a batch is
+  // decided once for each size and resolution and then kept: the blades are translucent, so two that overlap
+  // change colour in that place when one of them moves to another batch. A soft framing stalk is painted the
+  // same way into its small buffer (dev = the buffer's scale): bodies only, out of focus.
   paint(c) {
     const T = FLT.kelp, B = this.blades, box = this.box, I = FLORA.bi;
     this.computeBlades(T);
     const dev = this.front ? this.fc.width / this.sbw : world.rres * (VIEW.zoom || 1), lim = FL_BATCH / (dev * dev), pad = this.rimW * 0.5 + 1;
+    const fresh = this.cutLim !== lim;
+    if (fresh) { this.cutLim = lim; this.cut = new Uint8Array(B.length); }
+    const cut = this.cut;
     for (let g = 0; g < 2; g++) {
       if (g === 1) {                                                     // the stipe between far and near blades
         this.drawStipe(c, 0, 1, dev);
@@ -8729,7 +8738,8 @@ class KelpStalk {
         const q = b * 4, bx0 = box[q] - pad, by0 = box[q + 1] - pad, bx1 = box[q + 2] + pad, by1 = box[q + 3] + pad;
         if (n > 0) {
           const ux0 = bx0 < x0 ? bx0 : x0, uy0 = by0 < y0 ? by0 : y0, ux1 = bx1 > x1 ? bx1 : x1, uy1 = by1 > y1 ? by1 : y1;
-          if ((ux1 - ux0) * (uy1 - uy0) > lim) { this.fillBatch(c, g, n, T); n = 0; }
+          if (fresh && (ux1 - ux0) * (uy1 - uy0) > lim * 0.8) cut[b] = 1;         // (0.8: some room for the sway)
+          if (cut[b]) { this.fillBatch(c, g, n, T); n = 0; }
           else { x0 = ux0; y0 = uy0; x1 = ux1; y1 = uy1; }
         }
         if (n === 0) { x0 = bx0; y0 = by0; x1 = bx1; y1 = by1; }
@@ -8755,7 +8765,7 @@ class KelpStalk {
     for (let i = 0; i < n; i++) { const b = I[i]; if (this.shadeShows(B[b])) { this.bladeShade(c, b, b * st); k++; } }
     if (k > 0) { c.fillStyle = this.cShade; c.fill(); }
   }
-  // Out of focus: painted small into the soft buffer (remembering where its tip was).
+  // Out of focus: painted small into the soft buffer.
   paintSoft() {
     const c = this.fx, cv = this.fc, w = cv.width, h = cv.height;
     c.clearRect(0, 0, w, h);                                             // the buffer keeps an identity transform
@@ -8763,17 +8773,12 @@ class KelpStalk {
     c.scale(w / this.sbw, h / this.sbh); c.translate(-this.sbx, -this.sby);
     this.paint(c);
     c.restore();
-    this.softOK = true; this.softAge = 0; this.tipRef = this.px[this.n];
   }
   draw(ctx) {
     if (!this.front) { this.paint(ctx); return; }
-    // A blurred framing stalk is re-painted every 75 ms of simulated time (the two take turns; their blades
-    // flutter less) and in between follows its own sway with a shear anchored at the holdfast (the top
-    // moves most): smooth motion for one buffer blit a frame.
-    if (!this.softOK || this.softAge >= 0.075) this.paintSoft();
-    const n = this.n, hh = this.y0 - this.py[n], s = hh > 1 ? (this.px[n] - this.tipRef) / hh : 0;
+    // A blurred framing stalk is re-painted in every frame: less often, its blades move in visible steps.
+    this.paintSoft();
     ctx.save();
-    ctx.transform(1, 0, -s, 1, s * this.y0, 0);
     ctx.imageSmoothingQuality = 'high';
     ctx.globalAlpha = FLT.kelp.frontAlpha;
     ctx.drawImage(this.fc, this.sbx, this.sby, this.sbw, this.sbh);
@@ -8801,8 +8806,8 @@ function floraBuildStalks() {
   order.sort((a, b) => K[a].u - K[b].u);
   for (let r = 0; r < order.length; r++) pal[order[r]] = r + off;
   for (let i = 0, nf = 0; i < K.length; i++) {
-    if (K[i].front) pal[i] = off + 2 + 2 * nf;
-    FLORA.stalks.push(new KelpStalk(K[i], i, pal[i], K[i].front ? nf++ : 0));
+    if (K[i].front) pal[i] = off + 2 + 2 * nf++;
+    FLORA.stalks.push(new KelpStalk(K[i], i, pal[i]));
   }
   FLORA.rw = world.W; FLORA.rh = world.H; FLORA.rd = world.dpr;
   return FLORA.stalks;
@@ -9462,10 +9467,14 @@ function shHoldPoint(h, f, out) {
   return out;
 }
 function shHoldLen(h) { return h.stalk ? h.stalk.len : h.span; }
+// All kelp holds share one depth, the nearest stalk's: a seahorse that moves from one stalk to another stays in front
+// of every blade and never appears or disappears behind one.
 function shPlaceHolds() {
+  let kz = 1;
+  for (let i = 0; i < SH_HOLDS.length; i++) if (SH_HOLDS[i].stalk) kz = Math.min(kz, SH_HOLDS[i].stalk.z);
   for (let i = 0; i < SH_HOLDS.length; i++) {
     const h = SH_HOLDS[i];
-    if (h.stalk) { h.z = h.stalk.z; continue; }
+    if (h.stalk) { h.z = kz; continue; }
     const it = h.item, fh = FL_FOOT[h.key][1] * it.scale, fw = FL_FOOT[h.key][0] * it.scale;
     h.x = it.x + fw * (it.x < world.W * 0.5 ? 0.3 : -0.3);
     h.yBot = it.y - fh * 0.36; h.span = Math.max(1, fh * 0.32); h.z = it.z - 0.012;   // among the branches / on the shank
@@ -10093,17 +10102,17 @@ class Seahorse {
       }
     }
     if (m < 0.45) {                                                    // seen end-on: the tube's round mouth
-      const a = 1 - m / 0.45, x = x0 + 0.306 * m, r = 0.028;
-      ctx.globalAlpha = a;
+      const a = 1 - m / 0.45, x = x0 + 0.306 * m, r = 0.028, ga = ctx.globalAlpha;
+      ctx.globalAlpha = ga * a;
       ctx.fillStyle = this.cSnEnd; ctx.beginPath(); flOval(ctx, x, -0.778, r / k, r); ctx.fill();
       ctx.fillStyle = this.cMouth; ctx.beginPath(); flOval(ctx, x, -0.776, r * 0.45 / k, r * 0.4); ctx.fill();
-      ctx.globalAlpha = 1;
+      ctx.globalAlpha = ga;
     }
   }
   drawEye(ctx, x, a, ek, sg) {
     ctx.save();
     ctx.translate(x, SH_EYE_Y); ctx.scale(ek, 1);
-    if (a < 1) ctx.globalAlpha = a;
+    if (a < 1) ctx.globalAlpha *= a;
     ctx.fillStyle = this.cEyeRing; ctx.beginPath(); ctx.arc(0, 0, 0.039, 0, TAU); ctx.fill();
     ctx.fillStyle = this.gIris; ctx.beginPath(); ctx.arc(0, 0, 0.031, 0, TAU); ctx.fill();
     const px2 = this.ex * sg * 0.011, py2 = this.ey * 0.011;
@@ -10123,14 +10132,23 @@ class Seahorse {
     const h = this.state === SH_GRAB ? this.thold : this.hold;
     if (this.patch < 0.02 || !h.stalk) return;
     const st = h.stalk, fc = this.state === SH_GRAB ? this.tf : this.f;
-    const df = (this.cr + 0.08) * this.S / st.len;
-    ctx.globalAlpha = this.patch;
+    const df = (this.cr + 0.08) * this.S / st.len, ga = ctx.globalAlpha;
+    ctx.globalAlpha = ga * this.patch;
     st.drawStipe(ctx, fc - df * 1.15, fc + df * 0.04, world.rres * (VIEW.zoom || 1));
-    ctx.globalAlpha = 1;
+    ctx.globalAlpha = ga;
   }
+  // Close to head-on its picture and the mirror image are both drawn, one fading into the other: the body keeps
+  // SH_KMIN of its width there, so a plain mirror switch shows.
   draw(ctx) {
-    const S = this.S, px = 1 / S, c = Math.cos(this.psi), s = Math.sin(this.psi), sg = c < 0 ? -1 : 1;
-    const ac = c * sg, k = Math.max(SH_KMIN, ac), m = ac / k;
+    const c = Math.cos(this.psi), e = 0.22;
+    if (c >= e || c <= -e) { this.drawSide(ctx, c < 0 ? -1 : 1, 1); return; }
+    this.drawSide(ctx, 1, Math.min(1, 1 + c / e));
+    this.drawSide(ctx, -1, Math.min(1, 1 - c / e));
+  }
+  drawSide(ctx, sg, al) {                 // sg: 1 = snout to the right, −1 = to the left; al: opacity
+    const S = this.S, px = 1 / S, c = Math.cos(this.psi), s = Math.sin(this.psi);
+    const ac = Math.max(0, c * sg), k = Math.max(SH_KMIN, ac), m = ac / k;
+    ctx.globalAlpha = al;
     // tail: a tube pivoting about the coil centre (on the stipe)
     this.projectTail(c, sg);
     ctx.save();
@@ -10148,6 +10166,7 @@ class Seahorse {
     this.drawPectoral(ctx, px, m);
     this.drawEyes(ctx, c, s, sg, k);
     ctx.restore();
+    ctx.globalAlpha = 1;
   }
 }
 
@@ -11386,10 +11405,11 @@ class Clownfish {
     // caudal fin: x-scaled about its root (foreshortening; mid-turn also the tail's own heading), sway as a shear;
     // then the exact inverse (the outer save/restore bounds any rounding)
     const ta = tk * fs, tsh = -sw / 0.19;
-    ctx.transform(ta, tsh, 0, 1, px - ta * px, -tsh * px);
+    const rx = px * f / sx;                        // (the root by the true heading: it must not jump to the other side at head-on)
+    ctx.transform(ta, tsh, 0, 1, rx - ta * px, -tsh * px);
     if (AT) ctx.drawImage(AT, C[0], C[1], C[2], C[3], CF_BOX[0][0], CF_BOX[0][1], C[2] * ir, C[3] * ir);
     else cfPaintTail(ctx);
-    ctx.transform(1 / ta, -tsh / ta, 0, 1, px - px / ta, tsh * px / ta);
+    ctx.transform(1 / ta, -tsh / ta, 0, 1, px - rx / ta, tsh * rx / ta);
     // dorsal, anal and pelvic fins flutter: a slight vertical stretch about the body axis
     if (AT) ctx.drawImage(AT, C[4], C[5], C[6], C[7], CF_BOX[1][0], CF_BOX[1][1] * fl, C[6] * ir, C[7] * ir * fl);
     else { ctx.transform(1, 0, 0, fl, 0, 0); cfPaintFins(ctx); ctx.transform(1, 0, 0, 1 / fl, 0, 0); }
@@ -11657,10 +11677,16 @@ const BD_STARS = [];
 // (x, ...) or a batch of clumps drawn at one depth (list of {x, ...}). A walker that changed lane across one
 // while overlapping it would flip the draw order: a pop.
 const BD_GRASS = [];
+// The shells, likewise: standing legs keep off a shell, but a claw, the tail or a lifted leg may lie over one.
+const BD_LOW = [];
 function bdGrass() {
-  BD_GRASS.length = 0;
-  const T = world.things;
-  for (let i = 0; i < T.length; i++) if (T[i].mod === 'seagrass') BD_GRASS.push(T[i]);
+  BD_GRASS.length = 0; BD_LOW.length = 0;
+  const T = world.things, k = 1.6 * BD_SHELL_HW * bdShellK();
+  for (let i = 0; i < T.length; i++) {
+    const t = T[i];
+    if (t.mod === 'seagrass') BD_GRASS.push(t);
+    else if (t.mod === 'shells') BD_LOW.push({ x: t.L.x, h: k * t.L.scale, thing: t });
+  }
 }
 // Half-width (px) a plant spreads over: blades lean and sway well past a clump's base; a tuft is about as wide
 // as it is tall. (flora's documented fields — clump: half, hgt; tuft: h — read NaN-safe: a size that is not a
@@ -11668,6 +11694,38 @@ function bdGrass() {
 function bdGrassW(g) {
   if (Number.isFinite(g.half)) return Number.isFinite(g.hgt) ? g.half * 1.3 + g.hgt * 0.5 : g.half * 2.6;
   return Number.isFinite(g.h) ? g.h * 0.95 : 24 * world.unit;
+}
+// A walker whose depth has just passed that of a plant (z0: its depth a frame ago) stays on the side it came from for
+// as long as the two overlap on screen, so the draw order never flips in view.
+function bdSide(w, z0, dt) {
+  for (let i = 0; i < BD_GRASS.length; i++) {
+    const g = BD_GRASS[i], C = g.list;
+    if (g.hidden || !((g.z - z0) * (g.z - w.z) < 0)) continue;
+    for (let k = 0, n = C ? C.length : 1; k < n; k++) {
+      const c = C ? C[k] : g;
+      if (!c.hidden && Math.abs(c.x - w.x) < bdGrassW(c) + w.hw) { w.z = g.z + (z0 > g.z ? 1e-4 : -1e-4); break; }
+    }
+  }
+  bdLowSide(w, z0, dt);                                // (last: it goes by the depth the plants leave it at)
+}
+// Past a shell it changes sides by a short fade: for BD_FADE seconds bdLowOver draws the shell once more, over the
+// walker, fading out when the walker has come in front of it and in when it goes behind (until the shell is fully
+// back, the walker itself is held just in front of it).
+const BD_FADE = 0.35;
+function bdLowSide(w, z0, dt) {
+  for (let i = 0; !w.fadeS && i < BD_LOW.length; i++) {
+    const g = BD_LOW[i], z = g.thing.z;
+    if ((z - z0) * (z - w.z) < 0 && Math.abs(g.x - w.x) < bdGrassW(g) + w.hw) { w.fadeS = g; w.fadeA = w.z < z ? 1 : 0; }
+  }
+  if (!w.fadeS) return;
+  const z = w.fadeS.thing.z, back = w.z > z;
+  w.fadeA += (back ? dt : -dt) / BD_FADE;
+  if (w.fadeA <= 0 || w.fadeA >= 1) w.fadeS = null;        // done: the plain draw order now gives the same picture
+  else if (back) w.z = z - 1e-4;
+}
+function bdLowOver(ctx, w) {
+  if (!w.fadeS || w.fadeS.thing.hidden) return;
+  ctx.save(); ctx.globalAlpha = w.fadeA; w.fadeS.thing.draw(ctx); ctx.restore();
 }
 // Would a walker centred at x (half-width hw) moving from lane l0 to l1 cross the depth of a plant it overlaps?
 function bdCrossing(x, hw, l0, l1) {
@@ -12251,7 +12309,7 @@ function paintCrabEye(g, col) {
 class Crab {
   constructor(i, n) {
     const T = BDT.crab, W = world.W;
-    this.kind = 'crab'; this.shadow = 0; this.hidden = false;
+    this.kind = 'crab'; this.shadow = 0; this.hidden = false; this.fadeS = null; this.fadeA = 0;
     this.home = (i + 0.5) / n; this.homeAmp = 0.3 / n;               // each crab has a (slowly drifting) home stretch
     this.lane = lerp(T.laneMin, T.laneMax, (i * 0.618 + rand(0.15, 0.55)) % 1);
     this.x = (i + rand(0.3, 0.7)) / n * W;
@@ -12435,8 +12493,8 @@ class Crab {
   // tries (it stands between two clumps of grass — any step toward or away from the glass would carry it across
   // one's depth while over it — with a stone or a starfish either side), or penned in a pocket for a long while
   // (CR_PENNED): a rough way out may count too — across a plant's depth while over it, across a shell lying flat
-  // on the sand (never through a stone), close past another walker (never overlapping it): a few blades flip in
-  // front of / behind it once, or its feet cross the shell, which beats a crab frozen in a corner.
+  // on the sand (never through a stone), close past another walker (never overlapping it): it passes a
+  // few blades on the wrong side (bdSide), or its feet cross the shell, which beats a crab frozen in a corner.
   // A penned crab must get OUT of its pen: a spot from which the box of everywhere it has been lately (see
   // bdPenSample) could no longer fit in one pen box — over 2·CR_ROAM carapace widths beyond its far end, or 2·CR_ROAM_L
   // lanes nearer to / further from the glass — beats every spot inside, however far away. A hop to the other end of a
@@ -12756,8 +12814,8 @@ class Crab {
         if (step !== 0) this.ux = this.x / world.W;
       }
     } else { this.v = approach(this.v, 0, 16, dt); this.vx = approach(this.vx, 0, 16, dt); }
-    const ox = this.x;
-    this.fit();
+    const ox = this.x, z0 = this.z;
+    this.fit(); bdSide(this, z0, dt);
     step += this.x - ox;                           // (fit() may clamp at the glass)
     // ── body ──
     const fast = Math.min(1, Math.abs(this.vx) / (T.fleeSpeed * u));
@@ -12929,6 +12987,7 @@ class Crab {
     this.drawClaw(ctx, small);
     this.drawClaw(ctx, 1 - small);
     ctx.restore();
+    bdLowOver(ctx, this);
   }
   legPass(ctx, cr, sr, by, rear) {
     const S = this.S, x = this.x, J = this.jt, fx = this.fx, fl = this.fl;
@@ -13022,6 +13081,7 @@ const LB_HS = 0.3;                           // half-extent of what stands on th
 const LB_EDGE = 0.8;                         // keep this much (× L) between the centre and either side of the tank
 const LB_TURN_M = 0.84;                      // turn round this far (× L) from a side of the tank
 const LB_SKEW = 0.26;                        // mid-turn: depth swing of the head toward the glass, as a skew
+const LB_EDGE_ON = 0.14;                     // …and its least width on screen (fraction of the side view), see draw
 const LB_SKEW_FLAT = [1, 0.4, 0.12];         // …scaled down for flatter turns in tight quarters (a neighbour close by)
 const LB_SPREAD_C = 0.1, LB_SPREAD_L = 0.07, LB_SPREAD_A = 0.05;   // …and how far claws / legs / antennae fan out sideways
 // Screen box (see bdPen), in body lengths (measured off the rendered pose): half-width side-on, walking pose
@@ -13044,7 +13104,7 @@ const LB_ANTL = [0.125, 0.1];                // antennule branch lengths (outer,
 // A lobster that has kept within LB_ROAM body lengths (and LB_ROAM_L lanes) of one spot for LB_STUCK_T s — everywhere
 // it has been fits in a box 2·LB_ROAM long and 2·LB_ROAM_L lanes deep (see bdPenSample) — is pacing on the spot (a
 // stone ahead, a shell behind, its sidling refused by the grass it stands over): it may then sidle across a plant's
-// depth while over it — a few blades flip in front of / behind it once, better than pacing there for ever.
+// depth while over it — it passes a few blades on the wrong side (bdSide), better than pacing there for ever.
 const LB_ROAM = 0.3, LB_ROAM_L = 0.04, LB_STUCK_T = 12;
 const LB_HOLD_T = 8;                         // longest it stands sidling round something just ahead before it gives up (s)
 // Hemmed in both ways for LB_FLIP_T s (pacing to and fro): it tail-flips clear, if a leap of at least LB_FLIP_MIN body
@@ -13344,7 +13404,7 @@ function paintLobLower(g, len, col, hi, ring, tip) {
 class Lobster {
   constructor(i, n) {
     const T = BDT.lobster;
-    this.kind = 'lobster'; this.shadow = 0; this.hidden = false;
+    this.kind = 'lobster'; this.shadow = 0; this.hidden = false; this.fadeS = null; this.fadeA = 0;
     this.lane = lerp(T.laneMin, T.laneMax, rand(0.25, 0.75));
     this.laneGoal = this.lane; this.laneT = rand(8, 20);
     this.dir = randSign(); this.yaw = this.dir > 0 ? 0 : PI; this.face = this.dir; this.fs = this.dir;
@@ -13748,7 +13808,8 @@ class Lobster {
       if (this.flick[c] > 0) { this.flick[c] += dt * 5.5; if (this.flick[c] >= 1) this.flick[c] = 0; }
     }
     if (!flipping) this.legs(dt, fwd / L + drive, this.state === LB_WALK || this.state === LB_TURN);
-    this.fit();
+    const z0 = this.z;
+    this.fit(); bdSide(this, z0, dt);
     this.puffs.update(dt);
     this.progT += dt;
     if ((this.hT += dt) >= 1) { this.hT -= 1; bdPenSample(this, 2 * LB_ROAM * this.L, 2 * LB_ROAM_L); }
@@ -13840,9 +13901,27 @@ class Lobster {
     const air = Math.min(1, this.lift * 4);
     bdShadow(ctx, this.sprShadow, x - fs * L * 0.23, this.gy + L * 0.012, L * (0.36 + 1.09 * Math.abs(fs)), L * (0.17 + 0.12 * this.side), 0.36 * (0.45 + 0.55 * world.day) * (1 - 0.55 * air));
     this.puffs.draw(ctx, 0.75);
+    // Close to head-on its picture and the mirror image are both drawn, one fading into the other: its two sides
+    // differ (claws, colours), so a plain mirror switch there shows.
+    const f = this.face, e = LB_EDGE_ON;
+    if (f >= e || f <= -e) this.drawSide(ctx);
+    else {
+      this.fs = e; ctx.globalAlpha = Math.min(1, 1 + f / e); this.drawSide(ctx);
+      this.fs = -e; ctx.globalAlpha = Math.min(1, 1 - f / e); this.drawSide(ctx);
+      this.fs = fs;
+    }
+    ctx.restore();
+    bdLowOver(ctx, this);
+    // eye position in world px (night eyeshine)
+    const pc = Math.cos(this.pitch), ps = Math.sin(this.pitch);
+    const ex = 0.384 * pc + 0.047 * ps - LB_PC, ey = 0.384 * ps - 0.047 * pc;
+    this.eye[0] = x + fs * L * ex; this.eye[1] = yb + L * (ey + sk * ex);
+  }
+  // The whole animal at the seen width fs (< 0: facing left).
+  drawSide(ctx) {
     // Mid-turn the lobster faces the glass: its two sides spread apart on screen (the near claw, legs and
     // antenna swing to one side of the body, the far ones to the other), so it never collapses to a sliver.
-    const pc = Math.cos(this.pitch), ps = Math.sin(this.pitch), sp = (this.face < 0 ? -L : L) * this.side;
+    const L = this.L, pc = Math.cos(this.pitch), ps = Math.sin(this.pitch), sp = (this.fs < 0 ? -L : L) * this.side;
     ctx.save(); this.frame(ctx, LB_SPREAD_A * sp); ctx.rotate(this.pitch); this.antenna(ctx, 0); ctx.restore();
     ctx.save(); this.frame(ctx, LB_SPREAD_L * sp); this.legPass(ctx, false, pc, ps, LB_SPREAD_L * sp); ctx.restore();
     ctx.save(); this.frame(ctx, LB_SPREAD_C * sp); ctx.rotate(this.pitch); this.claw(ctx, 0); ctx.restore();
@@ -13851,10 +13930,6 @@ class Lobster {
     ctx.save(); this.frame(ctx, 0); ctx.rotate(this.pitch); this.antennules(ctx); ctx.restore();
     ctx.save(); this.frame(ctx, -LB_SPREAD_C * sp); ctx.rotate(this.pitch); this.claw(ctx, 1); ctx.restore();
     ctx.save(); this.frame(ctx, -LB_SPREAD_A * sp); ctx.rotate(this.pitch); this.antenna(ctx, 1); ctx.restore();
-    ctx.restore();
-    // eye position in world px (night eyeshine)
-    const ex = 0.384 * pc + 0.047 * ps - LB_PC, ey = 0.384 * ps - 0.047 * pc;
-    this.eye[0] = x + fs * L * ex; this.eye[1] = yb + L * (ey + sk * ex);
   }
   // Local frame: body length 1, origin at the carapace / tail joint (LB_PC behind x), facing +x. The yaw
   // foreshortens x and, mid-turn, skews the head toward the glass (down) and the tail away (up); ox shifts one
@@ -13918,7 +13993,7 @@ class Lobster {
     bdBlit(ctx, this.sprHead);
   }
   claw(ctx, c) {         // c: 0 = far claw, 1 = near claw
-    const crusher = (c === 1) === (this.face * this.hand > 0), S = c ? this.near : this.far;
+    const crusher = (c === 1) === (this.fs * this.hand > 0), S = c ? this.near : this.far;
     ctx.save();
     ctx.translate(c ? 0.335 : 0.35, c ? 0.038 : 0.0);
     if (!c) ctx.scale(0.94, 0.94);
@@ -13948,7 +14023,7 @@ class Lobster {
     // far enough to fit (a continuous function of the room left, so it never pops)
     const af = this.fs < 0 ? -this.fs : this.fs;
     if (af > 0.05) {
-      const sp = (this.face < 0 ? -this.L : this.L) * this.side, ox = (c ? -LB_SPREAD_A : LB_SPREAD_A) * sp;
+      const sp = (this.fs < 0 ? -this.L : this.L) * this.side, ox = (c ? -LB_SPREAD_A : LB_SPREAD_A) * sp;
       const room = this.fs > 0 ? world.W - 2 - this.x - ox : this.x + ox - 2;
       const lim = LB_PC + room / (af * this.L) - 0.01, cp = Math.cos(this.pitch), sn = Math.sin(this.pitch);
       if (this.antReach(cp, sn, 0) > lim) {
@@ -15040,6 +15115,9 @@ class TropicalFish {
     this.yawT = this.yaw0 + PI * side * (Math.cos(this.yaw0) > 0 ? 1 : -1);   // sin(yaw) > 0 mid-turn = away
     this.zA = this.z;
     this.zB = clamp(this.z + side * T.turnDepth, T.zMin, T.zMax);
+    // never through the depth of the cave rock: the fish would pop out of the stone, or into it
+    const cv = world.layout.cave ? world.layout.cave.z : -1;
+    if (Math.min(this.zA, this.zB) < cv && Math.max(this.zA, this.zB) > cv - 0.005) this.zB = this.zA;
   }
   // A new lane for the next pass: a fresh height within laneShift, as far as possible from the other fish's lanes.
   pickLane(T) {
@@ -15256,12 +15334,20 @@ class TropicalFish {
     this.finRays(ctx, G.aN, G.aRX, G.aRY, TF_AX, TF_AY);
     ctx.strokeStyle = this.rayCol; ctx.lineWidth = 0.0042; ctx.stroke();
   }
+  // Edge-on the body keeps the width edgeOn: there its picture and the mirror image are both drawn, one fading into
+  // the other, so it never flips in a single frame.
   draw(ctx) {
-    const L = this.len, f = this.face, G = this.V.geo;
-    const sx = (f < 0 ? -1 : 1) * Math.max(TFT.edgeOn, Math.abs(f));
+    const f = this.face, e = TFT.edgeOn;
+    if (f >= e || f <= -e) { this.drawSide(ctx, f, 1); return; }
+    this.drawSide(ctx, e, Math.min(1, 1 + f / e));
+    this.drawSide(ctx, -e, Math.min(1, 1 - f / e));
+  }
+  drawSide(ctx, sx, al) {                 // sx: seen width (< 0: facing left), al: opacity
+    const L = this.len, G = this.V.geo;
     ctx.save();
+    ctx.globalAlpha = al;
     ctx.translate(this.x, this.y);
-    ctx.rotate(this.tilt * f);
+    ctx.rotate(this.tilt * this.face);
     ctx.scale(sx * L, L);
     ctx.lineCap = 'round';
     // ── tail fin (behind the body): swings with the wave, trailing edge lags, foreshortens as it sweeps
@@ -15286,7 +15372,7 @@ class TropicalFish {
       ctx.save();
       ctx.translate(xs, G.shY + this.wave(xs));
       ctx.scale(0.19, 0.028);
-      ctx.globalAlpha = this.shim;
+      ctx.globalAlpha = this.shim * al;
       ctx.drawImage(tfSoft(), -1, -1, 2, 2);
       ctx.restore();
     }
@@ -15336,13 +15422,18 @@ class TropicalFish {
       this.occB = approach(this.occB, cov / 3, 9, world.rdt);
       const fa = n * T.fluoresce * (1 - 1.8 * this.hz) * (0.86 + 0.14 * Math.sin(world.t * 0.5 + this.seed)) * (1 - this.occB);
       if (fa > 0.004) {
-        ctx.save();
-        ctx.translate(this.x, this.y);
-        ctx.rotate(a);
-        ctx.scale(sx * L, L);
-        ctx.globalAlpha = fa > 1 ? 1 : fa;
-        this.strips(ctx, this.fSpr.canvas, false, (this.K + 1) >> 1);   // two pieces: plenty for a soft glow
-        ctx.restore();
+        const e = T.edgeOn, q = clamp(0.5 + 0.5 * f / e, 0, 1);          // (edge-on it fades into its mirror image, see draw)
+        for (let i = 0; i < 2; i++) {
+          const k = (i ? 1 - q : q) * (fa > 1 ? 1 : fa);
+          if (k < 0.002) continue;
+          ctx.save();
+          ctx.translate(this.x, this.y);
+          ctx.rotate(a);
+          ctx.scale((i ? Math.min(-e, f) : Math.max(e, f)) * L, L);
+          ctx.globalAlpha = k;
+          this.strips(ctx, this.fSpr.canvas, false, (this.K + 1) >> 1);   // two pieces: plenty for a soft glow
+          ctx.restore();
+        }
       }
     }
     const k = n * T.eyeShine;
@@ -17582,7 +17673,7 @@ class Manta {
     this.P = new Float32Array(M_N * 3);                    // projected x, y, depth (half-span units)
     this.Wd = new Float32Array(M_N * 3);                   // world-space x, y (up), d (away)
     this.pan = new Float32Array(8);                        // [lit, facing] × wing1 inner/outer, wing2 inner/outer
-    this.w1First = true; this.tailFar = true; this.headFar = false;
+    this.w1First = true; this.tailFar = true; this.headFar = 0;
     this.z = this.loopZ();
     this.S = 1; this.r = 1; this.sizeK = 1; this.Smax = 1; this.tt = 1; this.v = 0; this.mg = 0;
     this.fit();
@@ -17746,7 +17837,7 @@ class Manta {
     // painter's order: far wing first; the raised dorsal torso always sits on top of both wing roots
     this.w1First = (P[(M_W1 + 3) * 3 + 2] + P[(M_W1 + 10) * 3 + 2]) >= (P[(M_W2 + 3) * 3 + 2] + P[(M_W2 + 10) * 3 + 2]);
     this.tailFar = P[(M_TL + 4) * 3 + 2] > 0;
-    this.headFar = P[(M_BOD + 2) * 3 + 2] > 0;
+    this.headFar = smoothstep(-0.08, 0.08, P[(M_BOD + 2) * 3 + 2]);      // 0 = the head points toward us … 1 = away
   }
   panel(a, b, c, d, sign, o, ce, se) {
     const W = this.Wd;
@@ -17801,8 +17892,9 @@ class Manta {
   }
   drawBody(ctx, hz) {
     const P = this.P, pan = this.pan, headFar = this.headFar;
-    // cephalic fins sit at the front; draw them behind the head when the head points away from us
-    if (headFar) this.drawCephalic(ctx, hz);
+    // cephalic fins sit at the front; draw them behind the head when the head points away from us (side-on they
+    // fade from one layer to the other: there every wing beat tips the head to and fro)
+    if (headFar > 0.01) this.drawCephalic(ctx, hz, headFar);
     // the white underside: a pale throat / lower-jaw crescent peeking out under the front of the head
     const kh = 1 - hz, bk = MT.belly * kh, tdx = this.bdx * 0.045, tdy = this.bdy * 0.045;
     if (bk > 0.01) {
@@ -17828,11 +17920,11 @@ class Manta {
     ctx.beginPath(); mantaLine(ctx, P, M_BOD + 1, 3);
     ctx.strokeStyle = M_COL.mouth; ctx.lineWidth = 0.014; ctx.stroke();
     ctx.globalAlpha = 1;
-    if (!headFar) this.drawCephalic(ctx, hz);
+    if (headFar < 0.99) this.drawCephalic(ctx, hz, 1 - headFar);
   }
-  drawCephalic(ctx, hz) {
+  drawCephalic(ctx, hz, al) {
     const P = this.P;
-    ctx.globalAlpha = 1 - 0.6 * hz; ctx.strokeStyle = M_COL.dark; ctx.lineWidth = 0.042;
+    ctx.globalAlpha = (1 - 0.6 * hz) * al; ctx.strokeStyle = M_COL.dark; ctx.lineWidth = 0.042;
     ctx.beginPath(); mantaLine(ctx, P, M_CE1, 3); mantaLine(ctx, P, M_CE2, 3); ctx.stroke();
     ctx.globalAlpha = 1;
   }
@@ -19980,7 +20072,7 @@ class Jelly {
     this.res = this.far ? jfRes(true) : scr;
     this.lod = this.S * scr >= JT.detailPx;
     ctx.save();
-    if (this.nT) { this.tentPath(ctx, 1, false, 1); ctx.fillStyle = sp.tent; ctx.fill(); }
+    if (this.nT) this.tentacles(ctx, 1);
     if (sp.arms) { this.armGeom(); this.drawArms(ctx); }
     ctx.save();
     ctx.translate(this.ox, this.oy);
@@ -19988,37 +20080,55 @@ class Jelly {
     ctx.scale(this.S * this.sx, this.S * this.sy);
     this.drawBell(ctx);
     ctx.restore();
-    if (this.nT) { this.tentPath(ctx, 1, false, 2); ctx.fillStyle = sp.tent; ctx.fill(); }
+    if (this.nT) this.tentacles(ctx, 2);
     ctx.restore();
   }
+  // The tentacles on one side of the margin (see tentPath). The GPU tests only a few points per pixel: a ribbon
+  // thinner than one device pixel breaks into dots that change in every frame. So where a tentacle should be thinner
+  // than that it stays one pixel wide and fades instead, two chain points at a time (one fill for that stretch of all).
+  tentacles(ctx, side) {
+    const sp = this.sp, n = sp.tentPts, m = 0.5 / this.res, w0 = sp.tentW * 0.5 * this.sc;
+    const px = k => { const f = k / (n - 1); return w0 * (0.14 + 0.86 * (1 - f) * (1 - 0.4 * f)) / m; };   // width at chain point k, device px
+    ctx.fillStyle = sp.tent;
+    for (let a = 1, b; a < n - 1; a = b) {
+      const wide = px(a) >= 1;
+      for (b = a + 1; b < n - 1 && (wide ? px(b) >= 1 : b < a + 2);) b++;
+      this.tentPath(ctx, 1, false, side, a, b, m);
+      ctx.globalAlpha = wide ? 1 : (px(a) + px(b - 1)) * 0.5;
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+  }
   // Long marginal tentacles as one path of smoothly tapered ribbons (no stepped stroke widths): wide at the
-  // margin, thinning to a hair at the tip, where antialiasing fades them out naturally. wMul widens them; the glow
-  // version (glow = true) also starts thin at the margin, so the roots seen through the bell don't light up as bars.
+  // margin, thinning to a hair at the tip. wMul widens them; the glow version (glow = true) also starts thin at the
+  // margin, so the roots seen through the bell don't light up as bars.
   // side: 0 = all, 1 = the far side of the margin (behind the bell), 2 = the near side.
-  tentPath(ctx, wMul, glow, side) {
+  // a, b: only the stretch round the chain points a … b − 1, cut half-way to the next point; m: least half-width.
+  tentPath(ctx, wMul, glow, side, a = 1, b = 1e9, m = 0) {
     const X = this.px, Y = this.py, E = JF_EDGE, w0 = this.sp.tentW * 0.5 * this.sc * wMul, cs = this.spC, ss = this.spS;
     ctx.beginPath();
     for (let c = 0; c < this.nT; c++) {
       if (side) { const cT = this.cC[c] * cs - this.cS[c] * ss; if (side === 1 ? cT > 0.3 : cT <= 0.3) continue; }
-      const i0 = this.cStart[c], n = this.cN[c];
-      for (let k = 0; k < n; k++) {
-        const a = i0 + (k > 0 ? k - 1 : 0), b = i0 + (k < n - 1 ? k + 1 : n - 1);
-        let tx = X[b] - X[a], ty = Y[b] - Y[a];
+      const i0 = this.cStart[c], n = this.cN[c], e = Math.min(b, n - 1);
+      for (let k = a - 1; k <= e; k++) {
+        const p = i0 + (k > 0 ? k - 1 : 0), q = i0 + (k < n - 1 ? k + 1 : n - 1);
+        let tx = X[q] - X[p], ty = Y[q] - Y[p];
         const tl = Math.sqrt(tx * tx + ty * ty);
         if (tl > 1e-6) { tx /= tl; ty /= tl; } else { tx = 0; ty = 1; }
         const f = k / (n - 1);
         let w = w0 * (0.14 + 0.86 * (1 - f) * (1 - 0.4 * f));
         if (glow) w *= 0.18 + 0.82 * smoothstep(0.03, 0.22, f);
+        if (w < m) w = m;
         const o = k * 4, x = X[i0 + k], y = Y[i0 + k];
         E[o] = x - ty * w; E[o + 1] = y + tx * w; E[o + 2] = x + ty * w; E[o + 3] = y - tx * w;
       }
-      ctx.moveTo(E[0], E[1]);
-      for (let k = 1; k < n - 1; k++) { const o = k * 4; ctx.quadraticCurveTo(E[o], E[o + 1], (E[o] + E[o + 4]) * 0.5, (E[o + 1] + E[o + 5]) * 0.5); }
-      const ot = (n - 1) * 4;
-      ctx.lineTo(E[ot], E[ot + 1]);
-      ctx.lineTo(E[ot + 2], E[ot + 3]);
-      for (let k = n - 2; k > 0; k--) { const o = k * 4; ctx.quadraticCurveTo(E[o + 2], E[o + 3], (E[o + 2] + E[o - 2]) * 0.5, (E[o + 3] + E[o - 1]) * 0.5); }
-      ctx.lineTo(E[2], E[3]);
+      const oa = a * 4, oe = e * 4;
+      if (a > 1) ctx.moveTo((E[oa - 4] + E[oa]) * 0.5, (E[oa - 3] + E[oa + 1]) * 0.5); else ctx.moveTo(E[0], E[1]);
+      for (let k = a; k < e; k++) { const o = k * 4; ctx.quadraticCurveTo(E[o], E[o + 1], (E[o] + E[o + 4]) * 0.5, (E[o + 1] + E[o + 5]) * 0.5); }
+      if (e < n - 1) ctx.lineTo((E[oe - 2] + E[oe + 2]) * 0.5, (E[oe - 1] + E[oe + 3]) * 0.5);
+      else { ctx.lineTo(E[oe], E[oe + 1]); ctx.lineTo(E[oe + 2], E[oe + 3]); }
+      for (let k = e - 1; k >= a; k--) { const o = k * 4; ctx.quadraticCurveTo(E[o + 2], E[o + 3], (E[o + 2] + E[o - 2]) * 0.5, (E[o + 3] + E[o - 1]) * 0.5); }
+      if (a === 1) ctx.lineTo(E[2], E[3]);
       ctx.closePath();
     }
   }
@@ -20371,6 +20481,7 @@ class Jelly {
     let bx = B.x0, by = B.y0, bw = B.x1 - B.x0, bh = B.y1 - B.y0;
     if (bw > this.capW) { bx = this.ox - this.capW * 0.5; bw = this.capW; }
     if (bh > this.capH) bh = this.capH;
+    bx = Math.floor(bx * res) / res; by = Math.floor(by * res) / res;   // on whole device pixels: an exact copy, no blur that comes and goes
     const g = this.gctx, O = JF_OCC, P = JF_STATE.punch;
     g.clearRect(0, 0, this.gbuf.width, this.gbuf.height);
     g.save();
@@ -20574,7 +20685,7 @@ defineModule({
     const home = { moon: jfHome('moon'), nettle: jfHome('nettle'), violet: jfHome('violet'), deep: jfHome('deep') };
     for (let i = 0; i < n; i++) {
       const v = i % 4, deep = deepOf(i), key = deep ? 'deep' : kinds[v], hr = home[key];
-      const z = deep ? rand(0.76, 0.84) : i < 3 ? nearZ[i] + rand(-0.03, 0.03) : rand(0.12, 0.6);
+      const z = deep ? rand(0.76, 0.79) : i < 3 ? nearZ[i] + rand(-0.03, 0.03) : rand(0.12, 0.6);   // (deep: always nearer than the manta, whose loop starts at zNear 0.8)
       const yF = hr[0] + (hr[1] - hr[0]) * ((0.5 + 0.618 * seen[key]++) % 1);
       this.list.push(new Jelly(JF_SPECIES[kinds[v]], z, phase[i], yF));
     }
@@ -20685,8 +20796,8 @@ function tProj(X, Y, Z, cy, sy) {
   return T_P;
 }
 // Any heading psi -> the pre-rendered view pv in [-PI/2, PI/2] (+ = head toward the glass, - = tail toward
-// it) and m = +1 (nose right) / -1 (mirrored, nose left). The +-90 deg views are symmetric, so the
-// mirror switch there is seamless.
+// it) and m = +1 (nose right) / -1 (mirrored, nose left). The outline of the +-90 deg views is symmetric,
+// the pattern of the shell and head is not: close to that switch they are blended with their mirror image (tMirror).
 function tView(psi) {
   const a = wrapAngle(psi);
   if (a > HALF_PI) { T_V.pv = PI - a; T_V.m = -1; }
@@ -21323,6 +21434,14 @@ function tDrawViews(ctx, views, k0, fr, box, alpha) {
   ctx.globalAlpha = 1;
 }
 
+// The mirror image of the same view, faded in over the last few degrees before head-on / tail-on (view angle pv): half
+// and half at +-90 deg itself, so the switch of tView changes nothing on screen.
+function tMirror(ctx, views, k0, fr, box, alpha, pv) {
+  const q = 0.5 * smoothstep(HALF_PI - 0.12, HALF_PI, pv < 0 ? -pv : pv);
+  if (q < 0.01) return;
+  ctx.save(); ctx.scale(-1, 1); tDrawViews(ctx, views, k0, fr, box, alpha * q); ctx.restore();
+}
+
 // ── The turtle ───────────────────────────────────────────────────────────────
 // psi = heading: 0 swims right, PI/2 heads for the glass, -PI/2 heads into the tank, PI swims left.
 // A U-turn sweeps psi through +-PI/2 (head-on or tail-on) while the path arcs up or down — never a flip.
@@ -21337,7 +21456,7 @@ class SeaTurtle {
     this.th = 0; this.yGoal = 0; this.thTimer = rand(3, 8);
     this.ph = rand(); this.gliding = false; this.glideLeft = 0; this.strokes = 0; this.glideAfter = Math.max(1, Math.round(T.glideEvery) + randInt(-1, 1));
     this.v = T.speed * world.unit * this.fitK(); this.lift = 0; this.bob = 0; this.wob = 0; this.rot = 0;
-    this.look = 0; this.lookP = 0; this.headP = 0; this.seed = rand(100);
+    this.look = 0; this.lk = 0; this.lookP = 0; this.headP = 0; this.seed = rand(100);
     this.spK = n > 1 ? rand(0.88, 1.12) : 1; this.crowd = 0; this.aheadN = 0; this.behindN = 0;   // personality + spacing
     this.bubT = rand(4, 12); this.bubN = 0; this.bubClock = 0;
     this.turnT = rand(T.turnEveryMin, T.turnEveryMax); this.trav = 0;   // voluntary-turn timer, px swum since the last turn
@@ -21549,11 +21668,12 @@ class SeaTurtle {
     }
     const lookT = lw * T.lookYaw;
     this.look = approach(this.look, lookT, 1.3, dt);
+    this.lk = this.look * (1 - smoothstep(0.9, 1.5, pv < 0 ? -pv : pv));   // (straight ahead at +-90 deg, where tView changes sides)
     this.lookP = approach(this.lookP, lw * lp * 0.24, 1.3, dt);
     this.headP = this.lookP - 0.05 * this.lift + 0.03 * Math.sin(world.t * 0.43 + this.seed);
     // head view: the same idea — continuous while the body swings round or the head turns to the cursor,
     // otherwise it rests on the nearest pre-rendered view
-    let hv = pv + this.look;
+    let hv = pv + this.lk;
     if (hv > HALF_PI) hv = PI - hv; else if (hv < -HALF_PI) hv = -PI - hv;
     const hf = clamp((hv - TG.hYawMin) / TG.hYawStep, 0, TG.hYawN - 1), hsw = swing || Math.abs(lookT - this.look) > 0.004;
     if (hsw) this.hk = hf;
@@ -21631,7 +21751,7 @@ class SeaTurtle {
     // Which flippers sit in front of the shell: from the side the near pair; head-on the front pair tucks
     // behind the shell's front rim; tail-on the rear pair comes round in front and the front pair goes behind.
     const nf = 1 - smoothstep(0.75, 1.15, pv < 0 ? -pv : pv), nr = 1 - smoothstep(0.5, 0.9, pv), fr = smoothstep(0.5, 0.9, -pv);
-    const hf = smoothstep(-0.05, 0.3, pv + this.look);           // the head shows over the shell rim once it faces the glass
+    const hf = smoothstep(-0.05, 0.3, pv + this.lk);           // the head shows over the shell rim once it faces the glass
     if (pv >= 0) {                                                 // behind the shell, far → near
       this.flipper(ctx, A.rf, false, -1, cy, sy, vis, m, dpu);
       this.flipper(ctx, A.ff, true, -1, cy, sy, vis, m, dpu);
@@ -21645,6 +21765,7 @@ class SeaTurtle {
     if (hf < 0.99) this.head(ctx, A, cy, sy, pv, vis);
     const vf = this.vf, k0 = Math.min(TG.yawN - 2, vf | 0);
     tDrawViews(ctx, A.shell, k0, vf - k0, TG.box, vis);
+    tMirror(ctx, A.shell, k0, vf - k0, TG.box, vis, pv);
     if (this.cp1 && CONFIG.caustics) this.caustics(ctx, A, vf - k0 > 0.5 ? k0 + 1 : k0, m);
     if (hf > 0.01) this.head(ctx, A, cy, sy, pv, hf * vis);
     if (pv >= 0) {                                                 // in front of the shell, far → near
@@ -21696,7 +21817,7 @@ class SeaTurtle {
     ctx.globalCompositeOperation = 'source-over';
   }
   head(ctx, A, cy, sy, pv, alpha) {
-    let hv = pv + this.look, hm = 1;
+    let hv = pv + this.lk, hm = 1;
     if (hv > HALF_PI) { hv = PI - hv; hm = -1; } else if (hv < -HALF_PI) { hv = -PI - hv; hm = -1; }
     const p = tProj(TG.neckX, TG.neckY, 0, cy, sy), b = TG.hbox;
     const f = this.hvf, k0 = Math.min(TG.hYawN - 2, f | 0);
@@ -21705,6 +21826,7 @@ class SeaTurtle {
     ctx.rotate(-hm * this.headP * Math.cos(hv));
     ctx.scale(hm, 1);
     tDrawViews(ctx, A.head, k0, f - k0, b, alpha);
+    tMirror(ctx, A.head, k0, f - k0, b, alpha, hv);
     ctx.restore();
   }
   // A flat blade seen in orthographic projection is an affine image: build the 2-D basis from the
@@ -21931,6 +22053,8 @@ const deviceRatio = () => clamp(Math.min(window.devicePixelRatio || 1, CONFIG.ma
 // The canvas back-buffer: window size × device ratio. Only very large back-buffers (beyond
 // maxRenderMegapixels) are capped; the adaptive-quality factor (qscale) can lower it further on machines
 // that can't keep up. CSS keeps the canvas at exactly the window size (uniform scale, never stretched).
+// A canvas whose size changes is emptied and shows black until it is painted again: call this only in a frame
+// that paints afterwards.
 function applyRenderScale() {
   const W = world.W, H = world.H, dpr = world.dpr, mp = CONFIG.maxRenderMegapixels;
   const cap = mp > 0 ? Math.min(1, Math.sqrt(mp * 1e6 / (W * H * dpr * dpr))) : 1;
@@ -22153,7 +22277,7 @@ function shouldRender() {
 }
 function applyStep(kind, dir) {               // dir −1 = degrade, +1 = restore
   if (kind === 'fps') { PACE.extraN = Math.max(0, PACE.extraN - dir); PACE.N = PACE.wantN = baseDivisor() + PACE.extraN; PACE.since = 0; }
-  else if (kind === 'res') { world.qscale = clamp(dir < 0 ? world.qscale * 0.86 : world.qscale / 0.86, 0.7, 1); applyRenderScale(); }
+  else if (kind === 'res') world.qscale = clamp(dir < 0 ? world.qscale * 0.86 : world.qscale / 0.86, 0.7, 1);   // (the next frame fits the canvas to it)
   PACE.grace = world.rt + 1;
 }
 function pickDegrade(cpuBound) {
@@ -22218,6 +22342,7 @@ function frame(now) {
   if (needResize || deviceRatio() !== world.dpr || window.innerWidth !== world.W || window.innerHeight !== world.H) resize();
   else if (rebuildAt >= 0 && world.rt >= rebuildAt) settleResize();
   else if (JOBS.length) runJobs();
+  applyRenderScale();                                      // (a governor step: the canvas is resized here, right before it is painted)
   const w0 = performance.now();
   step(rdt);
   render();
